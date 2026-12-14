@@ -65,4 +65,4 @@ def test_todo_plan_es_valido(semilla: int) -> None:
         assert plan.asignaciones == [] and plan.motivo
         return
     assert errores_del_plan(inicios_de(plan), tareas, eventos, 10) == []
-    assert plan.costo == costo_plan(tareas, inicios_de(plan), DIA)
+    assert plan.costo == costo_plan(tareas, eventos, inicios_de(plan), DIA)

@@ -71,6 +71,7 @@ planificador/
 │   ├── tiempo.py               # conversión hora <-> franja
 │   ├── validacion.py           # DFS de ciclos, orden topológico, ruta crítica, poda de dominios
 │   ├── energia.py              # curva E(t), déficit de energía, ajuste por mínimos cuadrados
+│   ├── objetivo.py             # función de costo común a todos los solvers
 │   ├── solver_cpsat.py         # modelo CP-SAT
 │   ├── solver_edf.py           # respaldo voraz EDF con heap propio
 │   ├── estructuras/
@@ -152,7 +153,18 @@ planificador/
 - prioridad y urgencia: `w_P · p_i · t̂` y `w_U · u_i · t̂` por cada `y[i][t]`, donde t̂ es la franja normalizada;
 - energía: `w_E · deficit[i][t]` por cada `y[i][t]`, con `deficit = Σ max(0, req_i − E(τ))` sobre las franjas que ocupa la tarea;
 - fatiga: `w_F` por cada par de tareas de energía alta que quedan consecutivas;
-- omisión: `w_O · r_i · (1 − o_i)` para tareas opcionales.
+- omisión: `w_O · r_i · (1 − o_i)` para tareas opcionales, con `r_i = prioridad`;
+- descanso: penalización `w_D` por cada franja de trabajo continuo que supere la regla de descanso de `Configuracion`.
+
+**Calibración de pesos (decisión tomada tras la fase 2):**
+
+- Cada término blando se **normaliza a [0, 1] por tarea** antes de aplicar su peso, para que los pesos sean comparables.
+- **Roles de cada término:**
+  - La **prioridad** decide sobre todo **qué entra** al día (término de omisión) y solo empuja suavemente a empezar antes.
+  - El **plazo** garantiza que la tarea termine a tiempo.
+  - Dentro de la ventana factible, la **energía** decide **a qué hora** va cada tarea.
+- Por eso, en el término de colocación, `w_energia >= w_prioridad`, y la importancia domina en la omisión (`w_omitir` alto). Así se mantiene "importancia antes que urgencia" sin anular el efecto de la energía.
+- **Test de calibración obligatorio:** una tarea de energía alta con plazo hoy no debe quedar en la franja de menor energía si existe otra franja de más energía antes de su plazo y libre.
 
 **Parámetros:** `max_time_in_seconds = 1.0` y `num_workers` según los núcleos disponibles. Si no hay solución factible, devolver un `Plan` vacío con el motivo. Si se corta por tiempo, devolver la mejor solución encontrada e indicar su estado (`OPTIMAL` o `FEASIBLE`).
 
@@ -165,7 +177,7 @@ planificador/
 - Poda: eliminar franjas imposibles por ventanas, eventos fijos, plazos duros y dependencias.
 - **Aceptación**: tests de ciclos, poda y conversión de tiempo pasan.
 
-### Fase 2 — Solver CP-SAT y respaldo EDF
+### Fase 2 — Solver CP-SAT y respaldo EDF ✅ (completada, con los pesos ya recalibrados)
 - `solver_cpsat.py` con restricciones duras y objetivo completo.
 - `solver_edf.py`: EDF con el heap propio de `estructuras/heap.py` (no `heapq`), respetando eventos fijos y dependencias.
 - `energia.py`: curva E(t) con el modelo de coseno y cálculo del déficit.

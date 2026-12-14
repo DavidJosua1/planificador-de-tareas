@@ -2,14 +2,25 @@
 
 Los costos son enteros en centésimas porque CP-SAT solo acepta coeficientes
 enteros. Menor es mejor.
+
+Cada término blando se normaliza a [0, 1] antes de aplicar su peso:
+
+    prioridad   (p / 5) · t̂
+    urgencia    u · t̂
+    energía     déficit / (energía requerida · duración): fracción que falta
+    omisión     p / 5
+    fatiga      1 por cada par de tareas pesadas seguidas
+    descanso    1 por cada franja de trabajo que excede la regla de descanso
 """
 
 from planificador.energia import curva_energia, deficit_energia
 from planificador.modelos import (
     ENERGIA_REQUERIDA,
     Asignacion,
+    PRIORIDAD_MAXIMA,
     Configuracion,
     EstadoPlan,
+    EventoFijo,
     Plan,
     Tarea,
 )
@@ -31,14 +42,17 @@ def costo_inicio(
     """Costo de empezar la tarea en `inicio`: prioridad, urgencia y energía."""
     c = configuracion
     franja_normalizada = inicio / max(1, c.num_franjas - 1)
-    peso_temprano = c.w_prioridad * tarea.prioridad + c.w_urgencia * urgencia(tarea)
-    deficit = deficit_energia(ENERGIA_REQUERIDA[tarea.energia], curva, inicio, tarea.duracion)
-    return round(ESCALA * (peso_temprano * franja_normalizada + c.w_energia * deficit))
+    importancia = tarea.prioridad / PRIORIDAD_MAXIMA
+    peso_temprano = c.w_prioridad * importancia + c.w_urgencia * urgencia(tarea)
+    requerida = ENERGIA_REQUERIDA[tarea.energia]
+    deficit = deficit_energia(requerida, curva, inicio, tarea.duracion)
+    falta = deficit / (requerida * tarea.duracion)
+    return round(ESCALA * (peso_temprano * franja_normalizada + c.w_energia * falta))
 
 
 def costo_omision(tarea: Tarea, configuracion: Configuracion) -> int:
     """Costo de dejar fuera la tarea. Su valor es la prioridad."""
-    return round(ESCALA * configuracion.w_omitir * tarea.prioridad)
+    return round(ESCALA * configuracion.w_omitir * tarea.prioridad / PRIORIDAD_MAXIMA)
 
 
 def costo_par_pesado(configuracion: Configuracion) -> int:
@@ -53,8 +67,58 @@ def contar_pares_pesados(tareas: list[Tarea], inicios: dict[str, int]) -> int:
     return sum(inicios[t.id] in fines for t in pesadas)
 
 
+def costo_franja_sin_descanso(configuracion: Configuracion) -> int:
+    """Costo de cada franja de trabajo que excede la regla de descanso."""
+    return round(ESCALA * configuracion.w_descanso)
+
+
+def es_descanso(tarea: Tarea, configuracion: Configuracion) -> bool:
+    """Indica si la tarea cuenta como pausa y no como trabajo (p. ej., el almuerzo)."""
+    return tarea.categoria in configuracion.categorias_descanso
+
+
+def franjas_de_trabajo(
+    tareas: list[Tarea],
+    eventos: list[EventoFijo],
+    inicios: dict[str, int],
+    configuracion: Configuracion,
+) -> set[int]:
+    """Franjas del día ocupadas por eventos o por tareas que no son de descanso."""
+    ocupadas = [(e.inicio, e.fin) for e in eventos]
+    ocupadas += [
+        (inicios[t.id], inicios[t.id] + t.duracion)
+        for t in tareas
+        if t.id in inicios and not es_descanso(t, configuracion)
+    ]
+    return {f for a, b in ocupadas for f in range(a, min(b, configuracion.num_franjas))}
+
+
+def contar_franjas_sin_descanso(trabajo: set[int], configuracion: Configuracion) -> int:
+    """Franjas de trabajo que exceden `max_franjas_sin_descanso`.
+
+    Solo un hueco de al menos `franjas_descanso` franjas corta la racha. Un
+    hueco más corto no es un descanso y cuenta como parte de la racha.
+    """
+    exceso = 0
+    racha = 0  # franjas transcurridas desde el último descanso
+    anterior: int | None = None
+    for franja in sorted(trabajo):
+        hueco = None if anterior is None else franja - anterior - 1
+        if hueco is None or hueco >= configuracion.franjas_descanso:
+            racha = 0
+        else:
+            racha += hueco
+        racha += 1
+        exceso += racha > configuracion.max_franjas_sin_descanso
+        anterior = franja
+    return exceso
+
+
 def costo_plan(
-    tareas: list[Tarea], inicios: dict[str, int], configuracion: Configuracion
+    tareas: list[Tarea],
+    eventos: list[EventoFijo],
+    inicios: dict[str, int],
+    configuracion: Configuracion,
 ) -> int:
     """Costo total de un plan. Las tareas sin inicio cuentan como omitidas."""
     curva = curva_energia(configuracion)
@@ -64,7 +128,10 @@ def costo_plan(
         else costo_omision(t, configuracion)
         for t in tareas
     )
-    return total + costo_par_pesado(configuracion) * contar_pares_pesados(tareas, inicios)
+    total += costo_par_pesado(configuracion) * contar_pares_pesados(tareas, inicios)
+    trabajo = franjas_de_trabajo(tareas, eventos, inicios, configuracion)
+    exceso = contar_franjas_sin_descanso(trabajo, configuracion)
+    return total + costo_franja_sin_descanso(configuracion) * exceso
 
 
 def _motivo_omision(tarea: Tarea, inicios: dict[str, int], sin_hueco: dict[str, str]) -> str:
@@ -78,6 +145,7 @@ def _motivo_omision(tarea: Tarea, inicios: dict[str, int], sin_hueco: dict[str, 
 
 def construir_plan(
     tareas: list[Tarea],
+    eventos: list[EventoFijo],
     inicios: dict[str, int],
     sin_hueco: dict[str, str],
     configuracion: Configuracion,
@@ -97,5 +165,5 @@ def construir_plan(
         omitidas={
             t.id: _motivo_omision(t, inicios, sin_hueco) for t in tareas if t.id not in inicios
         },
-        costo=costo_plan(tareas, inicios, configuracion),
+        costo=costo_plan(tareas, eventos, inicios, configuracion),
     )

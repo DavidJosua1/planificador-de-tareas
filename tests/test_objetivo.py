@@ -1,13 +1,17 @@
 """Tests de la función de costo."""
 
+import pytest
+
 from planificador.modelos import Configuracion, ParametrosEnergia
 from planificador.objetivo import (
+    contar_franjas_sin_descanso,
     contar_pares_pesados,
     costo_inicio,
     costo_plan,
+    franjas_de_trabajo,
     urgencia,
 )
-from utilidades import tarea
+from utilidades import evento, tarea
 
 PLANA = ParametrosEnergia(
     base=0.5, amplitud_circadiana=0, amplitud_semicircadiana=0, caida_por_hora=0
@@ -23,8 +27,8 @@ def test_urgencia_segun_dias_hasta_el_plazo() -> None:
 
 def test_costo_de_inicio() -> None:
     t = tarea("a", 2, prioridad=4, energia="alta", plazo=10)
-    # (1.0*4 + 0.8*1) * 5/10 + 0.6 * (2 franjas * 0.4 de déficit) = 2.88
-    assert costo_inicio(t, 5, [0.5] * 11, DIA) == 288
+    # (0.3 * 4/5 + 0.2 * 1) * 5/10 + 3.0 * (0.4 de déficit / 0.9 requerido) = 1.55
+    assert costo_inicio(t, 5, [0.5] * 11, DIA) == 155
 
 
 def test_pares_pesados_solo_cuenta_tareas_altas_pegadas() -> None:
@@ -44,6 +48,29 @@ def test_costo_del_plan_incluye_omisiones_y_fatiga() -> None:
         costo_inicio(tareas[0], 0, curva, DIA)
         + costo_inicio(tareas[1], 2, curva, DIA)
         + 30  # un par pesado
-        + 3000  # omitir "c": 10 * prioridad 3
+        + 3000  # omitir "c": 50 * prioridad 3 / 5
     )
-    assert costo_plan(tareas, {"a": 0, "b": 2}, DIA) == esperado
+    assert costo_plan(tareas, [], {"a": 0, "b": 2}, DIA) == esperado
+
+
+@pytest.mark.parametrize(
+    ("trabajo", "minimo_descanso", "exceso"),
+    [
+        (set(), 1, 0),
+        ({0, 1, 2, 3}, 1, 0),
+        ({0, 1, 2, 3, 4, 5}, 1, 2),
+        ({0, 1, 2, 4, 5, 6}, 1, 0),  # una franja libre corta la racha
+        ({0, 1, 2, 4, 5, 6}, 2, 3),  # con descanso de 2, no la corta
+        ({0, 1, 2, 5, 6, 7}, 2, 0),
+        ({3, 4, 5, 6}, 3, 0),  # lo anterior al día no cuenta
+    ],
+)
+def test_franjas_sin_descanso(trabajo: set[int], minimo_descanso: int, exceso: int) -> None:
+    conf = Configuracion(max_franjas_sin_descanso=4, franjas_descanso=minimo_descanso)
+    assert contar_franjas_sin_descanso(trabajo, conf) == exceso
+
+
+def test_el_almuerzo_no_es_trabajo_y_las_clases_si() -> None:
+    tareas = [tarea("comer", categoria="comida"), tarea("leer")]
+    trabajo = franjas_de_trabajo(tareas, [evento("clase", 0, 2)], {"comer": 2, "leer": 4}, DIA)
+    assert trabajo == {0, 1, 4, 5}

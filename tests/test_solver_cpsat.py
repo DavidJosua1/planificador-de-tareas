@@ -36,7 +36,7 @@ def test_coincide_con_la_fuerza_bruta(semilla: int) -> None:
     """Sin solapes, plazos duros cumplidos y costo igual al mínimo posible."""
     tareas, eventos = instancia_aleatoria(semilla)
     plan = resolver_cpsat(tareas, eventos, DIA)
-    costos = [costo_plan(tareas, p, DIA) for p in planes_validos(tareas, eventos, 10)]
+    costos = [costo_plan(tareas, eventos, p, DIA) for p in planes_validos(tareas, eventos, 10)]
     if not costos:
         assert plan.estado == "INFEASIBLE"
         assert plan.asignaciones == [] and plan.motivo
@@ -129,3 +129,32 @@ def test_veinte_tareas_en_menos_de_un_segundo() -> None:
     assert plan.estado == "OPTIMAL"
     assert len(plan.asignaciones) == 20
     assert errores_del_plan(inicios_de(plan), tareas, eventos, 32) == []
+
+
+@pytest.mark.parametrize("minimo_descanso", [1, 2, 3])
+@pytest.mark.parametrize("semilla", range(20))
+def test_el_descanso_coincide_con_la_fuerza_bruta(semilla: int, minimo_descanso: int) -> None:
+    tareas, eventos = instancia_aleatoria(semilla)
+    tareas[0].categoria = "comida"
+    conf = DIA.model_copy(
+        update={
+            "max_franjas_sin_descanso": 2,
+            "franjas_descanso": minimo_descanso,
+            "w_descanso": 1.5,
+        }
+    )
+    plan = resolver_cpsat(tareas, eventos, conf)
+    costos = [costo_plan(tareas, eventos, p, conf) for p in planes_validos(tareas, eventos, 10)]
+    if not costos:
+        assert plan.estado == "INFEASIBLE"
+        return
+    assert plan.estado == "OPTIMAL"
+    assert plan.costo == min(costos)
+
+
+@pytest.mark.parametrize("minimo_descanso", [1, 2])
+def test_deja_un_descanso_entre_tareas_largas(minimo_descanso: int) -> None:
+    conf = DIA.model_copy(update={"w_descanso": 5.0, "franjas_descanso": minimo_descanso})
+    plan = resolver_cpsat([tarea("a", 3), tarea("b", 3)], [], conf)
+    primera, segunda = plan.asignaciones
+    assert segunda.inicio - primera.fin >= minimo_descanso

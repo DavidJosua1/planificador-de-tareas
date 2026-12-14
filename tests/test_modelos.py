@@ -43,7 +43,8 @@ def test_evento_con_fin_anterior_al_inicio() -> None:
 
 def test_pesos_predeterminados_respetan_el_orden() -> None:
     c = Configuracion()
-    assert c.w_omitir > c.w_prioridad > c.w_urgencia >= c.w_energia > c.w_fatiga
+    assert c.w_omitir > c.w_energia >= c.w_prioridad >= c.w_urgencia > 0
+    assert c.w_energia > c.w_fatiga > c.w_descanso
 
 
 def _dia(**tarea: object) -> Dia:

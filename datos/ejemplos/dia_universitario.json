@@ -18,7 +18,7 @@
      "plazo": "2026-12-14T22:00", "plazo_duro": true, "energia": "baja", "categoria": "tramite",
      "depende_de": ["informe-bd"], "obligatoria": true},
     {"id": "almuerzo", "nombre": "Almuerzo", "duracion": 2, "prioridad": 4, "energia": "baja",
-     "categoria": "personal", "obligatoria": true, "ventanas": [[12, 17]]},
+     "categoria": "comida", "obligatoria": true, "ventanas": [[12, 17]]},
     {"id": "tramite", "nombre": "Trámite de matrícula", "duracion": 1, "prioridad": 3,
      "plazo": "2026-12-16T12:00", "energia": "baja", "categoria": "tramite",
      "ventanas": [[6, 22]]},

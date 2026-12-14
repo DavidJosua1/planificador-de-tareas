@@ -16,6 +16,7 @@ from planificador.tiempo import (
 NivelEnergia = Literal["baja", "media", "alta"]
 EstadoPlan = Literal["OPTIMAL", "FEASIBLE", "INFEASIBLE", "UNKNOWN"]
 
+PRIORIDAD_MAXIMA = 5
 ENERGIA_REQUERIDA: dict[NivelEnergia, float] = {"baja": 0.3, "media": 0.6, "alta": 0.9}
 
 Franja = Annotated[int, Field(ge=0)]
@@ -35,7 +36,7 @@ class Tarea(ModeloBase):
     id: Identificador
     nombre: str
     duracion: Annotated[int, Field(ge=1)]
-    prioridad: Annotated[int, Field(ge=1, le=5)]
+    prioridad: Annotated[int, Field(ge=1, le=PRIORIDAD_MAXIMA)]
     plazo: Franja | None = None
     plazo_duro: bool = False
     energia: NivelEnergia = "media"
@@ -85,14 +86,18 @@ class Configuracion(ModeloBase):
 
     inicio_dia: time = INICIO_DIA_PREDETERMINADO
     num_franjas: Annotated[int, Field(ge=1, le=FRANJAS_POR_DIA)] = 32
-    w_prioridad: Peso = 1.0
-    w_urgencia: Peso = 0.8
-    w_energia: Peso = 0.6
+    # Los pesos multiplican términos normalizados a [0, 1] (ver objetivo.py).
+    w_prioridad: Peso = 0.3
+    w_urgencia: Peso = 0.2
+    w_energia: Peso = 3.0
     w_fatiga: Peso = 0.3
-    w_omitir: Peso = 10.0
+    w_descanso: Peso = 0.1
+    w_omitir: Peso = 50.0
     energia: ParametrosEnergia = Field(default_factory=ParametrosEnergia)
     max_franjas_sin_descanso: Annotated[int, Field(ge=1)] = 4
     franjas_descanso: Annotated[int, Field(ge=1)] = 1
+    # Las tareas de estas categorías cuentan como pausa, no como trabajo.
+    categorias_descanso: list[str] = Field(default_factory=lambda: ["comida", "descanso"])
     limite_tiempo_s: Annotated[float, Field(gt=0)] = 1.0
     num_trabajadores: Annotated[int, Field(ge=1)] | None = None  # None: según los núcleos
 

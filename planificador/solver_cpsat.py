@@ -8,9 +8,11 @@ from planificador.energia import curva_energia
 from planificador.modelos import Configuracion, EventoFijo, Plan, Tarea
 from planificador.objetivo import (
     construir_plan,
+    costo_franja_sin_descanso,
     costo_inicio,
     costo_omision,
     costo_par_pesado,
+    es_descanso,
 )
 from planificador.solver_edf import resolver_edf
 from planificador.validacion import ResultadoValidacion, analizar
@@ -45,6 +47,7 @@ class _Modelo:
         self._agregar_dependencias(tareas)
         self._agregar_capacidad_por_franja(configuracion.num_franjas)
         self._agregar_fatiga(configuracion)
+        self._agregar_descanso(eventos, configuracion)
         self.cp.minimize(sum(self._objetivo))
 
     def _agregar_tarea(
@@ -128,6 +131,57 @@ class _Modelo:
                 self.cp.add(z >= sum(terminan) + sum(empiezan) - 1)
                 self._objetivo.append(costo * z)
 
+    def _agregar_descanso(
+        self, eventos: list[EventoFijo], configuracion: Configuracion
+    ) -> None:
+        """exceso_f = 1 si la franja f es de trabajo y no hubo descanso antes.
+
+        "Antes" son las `max_franjas_sin_descanso` franjas previas. Es el mismo
+        conteo que `objetivo.contar_franjas_sin_descanso`.
+        """
+        costo = costo_franja_sin_descanso(configuracion)
+        if costo == 0:
+            return
+        num_franjas = configuracion.num_franjas
+        maximo = configuracion.max_franjas_sin_descanso
+        con_evento = {f for e in eventos for f in range(e.inicio, e.fin)}
+        trabajo = []  # 1, 0 o una expresión que vale 0 o 1
+        for f in range(num_franjas):
+            cubren = [
+                v
+                for i, literales in self.y.items()
+                if not es_descanso(self._por_id[i], configuracion)
+                for t, v in literales.items()
+                if t <= f < t + self._por_id[i].duracion
+            ]
+            trabajo.append(1 if f in con_evento else sum(cubren))
+
+        activa = self._franjas_activas(trabajo, configuracion.franjas_descanso)
+        for f in range(maximo, num_franjas):
+            if isinstance(trabajo[f], int) and trabajo[f] == 0:
+                continue
+            exceso = self.cp.new_bool_var(f"exceso_{f}")
+            self.cp.add(exceso >= trabajo[f] + sum(activa[f - maximo : f]) - maximo)
+            self._objetivo.append(costo * exceso)
+
+    def _franjas_activas(self, trabajo: list, minimo_descanso: int) -> list:
+        """Franjas que forman parte de una racha: trabajo o huecos demasiado cortos."""
+        if minimo_descanso == 1:
+            return trabajo
+        num_franjas = len(trabajo)
+        # pausa[j] = 1 solo si [j, j + minimo_descanso) está libre; fuera del día lo está.
+        pausa = {}
+        for j in range(1 - minimo_descanso, num_franjas):
+            pausa[j] = self.cp.new_bool_var(f"pausa_{j}")
+            for f in range(max(0, j), min(num_franjas, j + minimo_descanso)):
+                self.cp.add(pausa[j] + trabajo[f] <= 1)
+        activa = []
+        for f in range(num_franjas):
+            a = self.cp.new_bool_var(f"activa_{f}")
+            self.cp.add(a + sum(pausa[j] for j in range(f - minimo_descanso + 1, f + 1)) >= 1)
+            activa.append(a)
+        return activa
+
 
 def resolver_cpsat(
     tareas: list[Tarea],
@@ -172,6 +226,7 @@ def resolver_cpsat(
     }
     return construir_plan(
         tareas,
+        eventos,
         inicios,
         validacion.sin_hueco,
         configuracion,

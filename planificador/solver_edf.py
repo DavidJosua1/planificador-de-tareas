@@ -103,7 +103,7 @@ def resolver_edf(
         fuera = sorted(validacion.obligatorias - inicios.keys())
         if not fuera:
             return construir_plan(
-                tareas, inicios, validacion.sin_hueco, configuracion, estado="FEASIBLE"
+                tareas, eventos, inicios, validacion.sin_hueco, configuracion, estado="FEASIBLE"
             )
     return Plan(
         estado="UNKNOWN",
