@@ -19,7 +19,13 @@ import altair as alt
 from pydantic import ValidationError
 
 from planificador.algoritmos_curso.flujo_maximo import comprobar_factibilidad
-from planificador.ejecucion import SOLVERS, Ejecucion, resolver_dia
+from planificador.ejecucion import (
+    LIMITE_REPRODUCIBLE_S,
+    SOLVERS,
+    Ejecucion,
+    con_modo_reproducible,
+    resolver_dia,
+)
 from planificador.energia import curva_energia
 from planificador.modelos import Configuracion, Dia, Plan
 from planificador.objetivo import prioridad_omitida
@@ -38,9 +44,6 @@ Filas = list[dict[str, Any]]
 MAX_TAREAS_CURSO = 10  # los solvers del curso son para días pequeños
 LIMITE_NODOS_COMPARACION = 200_000
 UMBRAL_RIESGO = 0.8
-# La búsqueda reproducible es más lenta. Solo da siempre el mismo plan si no se
-# corta por tiempo, así que se le deja margen de sobra.
-LIMITE_REPRODUCIBLE_S = 10.0
 
 NOMBRES_SOLVER = {
     "cpsat": "CP-SAT",
@@ -50,23 +53,31 @@ NOMBRES_SOLVER = {
     "las_vegas": "Las Vegas",
 }
 
-EN_RIESGO = "⚠ En riesgo"
-A_TIEMPO = "✓ A tiempo"
-FUERA_DEL_PLAN = "✕ Fuera del plan"
-CORTADA_POR_NODOS = "⚠ CORTADA por límite de nodos"
-CORTADA_POR_TIEMPO = "⚠ Cortada por tiempo"
+EN_RIESGO = "En riesgo"
+A_TIEMPO = "A tiempo"
+FUERA_DEL_PLAN = "Fuera del plan"
+CORTADA_POR_NODOS = "CORTADA por límite de nodos"
+CORTADA_POR_TIEMPO = "Cortada por tiempo"
 COMPLETA = "Completa"
 
-# Un solo tono de claro a oscuro (energía ordinal); en tema oscuro se invierte
-# para que lo más alto siga siendo lo que más resalta.
+# Rampa de un solo tono. De aquí salen los colores del Gantt, la curva E(t) y el
+# acento del tema (.streamlit/config.toml).
+RAMPA_AZUL = (
+    "#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced",
+    "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e",
+)
+# Energía ordinal de claro a oscuro; en tema oscuro se invierte para que lo más
+# alto siga siendo lo que más resalta. El último color son las clases fijas.
 _TIPOS = ["baja", "media", "alta", "clase fija"]
 _COLORES = {
     False: ["#84b9f3", "#257de0", "#0f4a96", "#b5b5b5"],
     True: ["#1757ac", "#338ced", "#9dc8f7", "#6b6b6b"],
 }
-_COLOR_CURVA = {False: "#f47230", True: "#e76624"}
+_COLOR_CURVA = {False: "#1b64be", True: "#338ced"}
 _FILA_DE_EVENTOS = "Clases y eventos"
-_ANCHO_ETIQUETAS = 220  # igual en los dos gráficos para que las horas coincidan
+# Igual en los dos gráficos para que las horas coincidan. Es fijo, así que se deja
+# poco: en una ventana estrecha los nombres largos se recortan.
+_ANCHO_ETIQUETAS = 150
 
 
 # --- El día editable ---------------------------------------------------------
@@ -99,14 +110,6 @@ def validar(datos: Datos) -> Dia:
     if errores:
         raise ValueError("; ".join(errores))
     return dia
-
-
-def con_modo_reproducible(dia: Dia, reproducible: bool) -> Dia:
-    """Copia del día con el modo de CP-SAT elegido. No cambia el día que se descarga."""
-    cambios: dict[str, Any] = {"reproducible": reproducible}
-    if reproducible:
-        cambios["limite_tiempo_s"] = max(dia.configuracion.limite_tiempo_s, LIMITE_REPRODUCIBLE_S)
-    return dia.model_copy(update={"configuracion": dia.configuracion.model_copy(update=cambios)})
 
 
 def a_json(datos: Datos) -> str:
@@ -439,6 +442,11 @@ def puntos_de_energia(configuracion: Configuracion) -> Filas:
     ]
 
 
+def _sin_marco(grafico: Any) -> Any:
+    """Fondo transparente y sin borde: el marco lo pone la interfaz."""
+    return grafico.configure(background="transparent").configure_view(strokeWidth=0)
+
+
 def graficos_del_plan(
     dia: Dia, plan: Plan, riesgo: Mapping[str, float] | None = None, oscuro: bool = False
 ) -> tuple[alt.Chart, alt.LayerChart]:
@@ -456,20 +464,30 @@ def graficos_del_plan(
         [franja_a_horas_decimales(c.num_franjas, c.inicio_dia), *(b["fin"] for b in barras)]
     )
     escala_horas = alt.Scale(domain=[desde, hasta], nice=False, zero=False)
-    horas = alt.Axis(
-        values=list(range(int(-(-desde // 1)), int(hasta) + 1)),
-        labelExpr=(
-            "format(floor(datum.value) % 24, '02') + ':' + "
-            "format(floor((datum.value % 1) * 60), '02')"
-        ),
-        title=None,
-        labelOverlap=True,
-        grid=True,
-    )
+    def eje_horas(cuadricula: bool) -> alt.Axis:
+        return alt.Axis(
+            values=list(range(int(-(-desde // 1)), int(hasta) + 1)),
+            labelExpr=(
+                "format(floor(datum.value) % 24, '02') + ':' + "
+                "format(floor((datum.value % 1) * 60), '02')"
+            ),
+            title=None,
+            labelOverlap=True,
+            labelFlush=True,
+            domain=False,
+            ticks=False,
+            grid=cuadricula,
+            gridOpacity=0.5,
+        )
 
     def eje_y(**mas: Any) -> alt.Axis:
         return alt.Axis(
-            minExtent=_ANCHO_ETIQUETAS, maxExtent=_ANCHO_ETIQUETAS, labelLimit=210, **mas
+            minExtent=_ANCHO_ETIQUETAS,
+            maxExtent=_ANCHO_ETIQUETAS,
+            labelLimit=_ANCHO_ETIQUETAS - 10,
+            domain=False,
+            ticks=False,
+            **mas,
         )
 
     orden = list(dict.fromkeys(b["fila"] for b in barras))
@@ -477,18 +495,20 @@ def graficos_del_plan(
         alt.Chart(alt.Data(values=barras))
         .mark_bar(cornerRadius=4)
         .encode(
-            x=alt.X("inicio:Q", scale=escala_horas, axis=horas),
+            # La única cuadrícula del Gantt: las horas.
+            x=alt.X("inicio:Q", scale=escala_horas, axis=eje_horas(True)),
             x2="fin:Q",
             y=alt.Y(
                 "fila:N",
                 sort=orden,
-                axis=eje_y(title=None),
+                axis=eje_y(title=None, grid=False),
                 scale=alt.Scale(paddingInner=0.25),
             ),
             color=alt.Color(
                 "tipo:N",
                 scale=alt.Scale(domain=_TIPOS, range=_COLORES[oscuro]),
-                legend=alt.Legend(title="Energía requerida", orient="top"),
+                # Dos columnas para que no se corte en una ventana estrecha.
+                legend=alt.Legend(title="Energía requerida", orient="top", columns=2),
             ),
             tooltip=[
                 alt.Tooltip("nombre:N", title="Tarea"),
@@ -506,14 +526,17 @@ def graficos_del_plan(
         "energia:Q",
         scale=alt.Scale(domain=[0, 1]),
         # Sin título en el eje: correría el área y dejaría de coincidir con el Gantt.
-        axis=eje_y(title=None, values=[0, 0.3, 0.6, 0.9]),
+        axis=eje_y(title=None, values=[0, 0.3, 0.6, 0.9], grid=True, gridOpacity=0.5),
     )
     # La curva es escalonada: el último punto se repite para cerrar la franja final.
     cierre = [*energia, {**energia[-1], "hora": energia[-1]["hasta"]}]
     linea = (
         alt.Chart(alt.Data(values=cierre))
         .mark_line(interpolate="step-after", strokeWidth=2, color=_COLOR_CURVA[oscuro])
-        .encode(x=alt.X("hora:Q", scale=escala_horas, axis=horas), y=y_energia)
+        .encode(
+            x=alt.X("hora:Q", scale=escala_horas, axis=eje_horas(False)),
+            y=y_energia,
+        )
     )
     # Zonas invisibles del ancho de una franja, para leer el valor al pasar el ratón.
     zonas = base.mark_rect(opacity=0).encode(
@@ -527,4 +550,4 @@ def graficos_del_plan(
     curva = alt.layer(linea, zonas).properties(
         height=230, title=alt.TitleParams("Energía disponible E(t)", anchor="start")
     )
-    return gantt, curva
+    return _sin_marco(gantt), _sin_marco(curva)

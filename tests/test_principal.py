@@ -3,16 +3,20 @@
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from planificador import __main__ as principal
 from planificador.__main__ import SOLVERS, main
+from planificador.ejecucion import AVISO_REPRODUCIBLE_CORTADO
 
 RAIZ = Path(__file__).parent.parent
 EJEMPLOS = RAIZ / "datos" / "ejemplos"
 PEQUENO = str(EJEMPLOS / "dia_pequeno.json")
 INFACTIBLE = str(EJEMPLOS / "dia_infactible.json")
+UNIVERSITARIO = str(EJEMPLOS / "dia_universitario.json")
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
@@ -86,3 +90,47 @@ def test_funciona_como_modulo_con_la_salida_redirigida() -> None:
     )
     assert proceso.returncode == 0, proceso.stderr
     assert b"Tiempo del solver:" in proceso.stdout
+
+
+def test_reproducible_da_el_mismo_plan_dos_veces(capsys) -> None:
+    salidas = []
+    for _ in range(2):
+        assert main([UNIVERSITARIO, "--reproducible"]) == 0
+        salidas.append(capsys.readouterr().out.split("Tiempo del solver:")[0])
+    assert "solver cpsat · OPTIMAL" in salidas[0]
+    assert salidas[0] == salidas[1]
+
+
+@pytest.mark.parametrize(
+    "opciones, reproducible, limite", [([], False, 1.0), (["--reproducible"], True, 10.0)]
+)
+def test_reproducible_configura_el_solver_como_la_interfaz(
+    monkeypatch, opciones: list[str], reproducible: bool, limite: float
+) -> None:
+    vistas = []
+    original = principal.resolver_dia
+
+    def espiar(dia, solver, limite_nodos):
+        vistas.append(dia.configuracion)
+        return original(dia, solver, limite_nodos)
+
+    monkeypatch.setattr(principal, "resolver_dia", espiar)
+    assert main([PEQUENO, *opciones]) == 0
+    assert vistas[0].reproducible is reproducible
+    assert vistas[0].limite_tiempo_s == limite
+
+
+@pytest.mark.parametrize("opciones, avisa", [([], False), (["--reproducible"], True)])
+def test_avisa_si_el_plan_reproducible_se_corta_por_tiempo(
+    monkeypatch, capsys, opciones: list[str], avisa: bool
+) -> None:
+    original = principal.resolver_dia
+
+    def cortar(dia, solver, limite_nodos):
+        ejecucion = original(dia, solver, limite_nodos)
+        plan = ejecucion.plan.model_copy(update={"estado": "FEASIBLE"})
+        return replace(ejecucion, plan=plan)
+
+    monkeypatch.setattr(principal, "resolver_dia", cortar)
+    assert main([PEQUENO, *opciones]) == 0
+    assert (AVISO_REPRODUCIBLE_CORTADO in capsys.readouterr().out) is avisa

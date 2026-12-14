@@ -26,6 +26,10 @@ def pulsar(app: AppTest, etiqueta: str) -> AppTest:
     return next(b for b in app.button if b.label == etiqueta).click().run()
 
 
+def indicadores(app: AppTest) -> dict[str, str]:
+    return {m.label: m.value for m in app.metric}
+
+
 def agregar_tarea(app: AppTest, nombre: str, **valores) -> AppTest:
     p = f"tarea_{app.session_state['version']}"
     app.text_input(key=f"{p}_nombre").set_value(nombre)
@@ -90,6 +94,24 @@ def test_flujo_completo_desde_un_dia_vacio(app: AppTest) -> None:
     riesgo = tabla(app, "Probabilidad")
     assert list(riesgo["Estado"]) == [vista.EN_RIESGO]
     assert any("en riesgo" in w.value for w in app.warning)
+    assert indicadores(app)["Tareas en riesgo"] == "1"
+
+
+def test_los_tres_indicadores_del_plan(app: AppTest) -> None:
+    assert not app.metric  # sin plan no hay cifras
+    app.button(key="planificar").click().run()
+    ejecucion = app.session_state["resultado"]["ejecucion"]
+    assert indicadores(app) == {
+        "Tareas planificadas": f"{len(ejecucion.plan.asignaciones)} de 10",
+        "Tareas en riesgo": "0",
+        "Tiempo del solver": f"{ejecucion.segundos:.2f} s",
+    }
+
+
+def test_un_dia_sin_plan_no_muestra_indicadores(app: AppTest) -> None:
+    app.selectbox(key="origen").set_value("dia_infactible.json").run()
+    app.button(key="planificar").click().run()
+    assert not app.metric
 
 
 def test_los_errores_del_formulario_no_cambian_el_dia(app: AppTest) -> None:

@@ -3,3 +3,48 @@ showEmailPrompt = false
 
 [browser]
 gatherUsageStats = false
+
+# Tema sobrio: fondo claro cálido o grafito, y un solo acento tomado de la rampa
+# azul del Gantt (planificador/presentacion.py). Lo que no cubre el tema está en
+# assets/styles.css.
+[theme]
+baseRadius = "0.375rem"
+buttonRadius = "0.375rem"
+showWidgetBorder = true
+showSidebarBorder = true
+headingFontSizes = ["1.75rem", "1.25rem", "1.1rem"]
+headingFontWeights = [700, 600, 600]
+metricValueFontSize = "1.6rem"
+metricValueFontWeight = 600
+
+[theme.light]
+primaryColor = "#1b64be"
+backgroundColor = "#faf9f7"
+secondaryBackgroundColor = "#f1efea"
+textColor = "#26251f"
+borderColor = "#dedbd3"
+dataframeBorderColor = "#dedbd3"
+dataframeHeaderBackgroundColor = "#f1efea"
+blueColor = "#1b64be"
+linkColor = "#1b64be"
+chartCategoricalColors = ["#84b9f3", "#257de0", "#0f4a96", "#b5b5b5"]
+chartSequentialColors = [
+  "#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1",
+  "#519ced", "#338ced", "#257de0", "#1b64be", "#0f4a96",
+]
+
+[theme.dark]
+primaryColor = "#2370cd"
+backgroundColor = "#17181a"
+secondaryBackgroundColor = "#202225"
+textColor = "#e8e7e3"
+borderColor = "#34373c"
+dataframeBorderColor = "#34373c"
+dataframeHeaderBackgroundColor = "#202225"
+blueColor = "#338ced"
+linkColor = "#9dc8f7"
+chartCategoricalColors = ["#1757ac", "#338ced", "#9dc8f7", "#6b6b6b"]
+chartSequentialColors = [
+  "#0e3d7e", "#0f4a96", "#1757ac", "#1b64be", "#2370cd",
+  "#338ced", "#519ced", "#6aabf1", "#84b9f3", "#9dc8f7",
+]

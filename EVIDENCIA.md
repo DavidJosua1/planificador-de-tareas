@@ -36,7 +36,7 @@ Los tiempos son de este equipo.
 
 | Comando | Qué hace | Tarda |
 |---|---|---|
-| `pytest` | Los 2840 tests (2798 pasan, 42 se omiten por "día sin plan") | 2 a 3 min |
+| `pytest` | Los 2856 tests (2814 pasan, 42 se omiten por "día sin plan") | 2 a 3 min |
 | `pytest -v -rs` | Igual, con el nombre de cada test; así se hizo `tests.txt` | 2 a 3 min |
 | `pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests/test_bellman_ford.py` | Una muestra de algoritmos del curso (866 tests) | 13 s |
 
@@ -54,6 +54,7 @@ cmd /c 'set "PYTHONUTF8=1" && pytest -v -rs > experimentos\resultados\tests.txt'
 | `python -m planificador datos/ejemplos/dia_con_holgura.json` | Un día al que le sobra tiempo | 3 s |
 | `python -m planificador datos/ejemplos/dia_pequeno.json` | Día corto de 7 tareas | 3 s |
 | `python -m planificador datos/ejemplos/dia_infactible.json` | Explica con el flujo máximo por qué no hay plan | 3 s |
+| `python -m planificador datos/ejemplos/dia_universitario.json --reproducible` | El mismo plan en cada corrida, como la interfaz | 5 s |
 | `... dia_pequeno.json --solver edf` | Voraz por plazo más cercano | 3 s |
 | `... dia_pequeno.json --solver backtracking` | Búsqueda exhaustiva (21 979 nodos) | 3 s |
 | `... dia_pequeno.json --solver branch_and_bound` | Con poda (299 nodos) | 3 s |
@@ -76,7 +77,8 @@ Se detiene con `Ctrl+C`. Dentro:
   umbral de riesgo (80 %), "Modo reproducible", "Planificar" y "Descargar día
   (JSON)". El archivo descargado se puede pasar a `python -m planificador`.
 - **Modo reproducible** (encendido): el mismo día da siempre el mismo plan en este
-  equipo. La consola no lo usa, así que puede mostrar otro plan de igual costo.
+  equipo. En la consola es la opción `--reproducible`; sin ella, CP-SAT puede
+  mostrar otro plan de igual costo.
 - **Día:** agregar o quitar tareas, clases y eventos.
 - **Plan:** línea de tiempo por energía requerida, curva E(t), probabilidad de
   cada plazo y motivo de las omitidas.
@@ -213,4 +215,4 @@ pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests
 git log --oneline
 ```
 
-Mostrar el final de `tests.txt`: 2798 aprobados.
+Mostrar el final de `tests.txt`: 2814 aprobados.

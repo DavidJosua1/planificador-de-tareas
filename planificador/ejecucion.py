@@ -7,6 +7,7 @@ Es el único punto donde se decide el solver predeterminado: lo usan la consola
 from collections.abc import Callable
 from dataclasses import dataclass
 from time import perf_counter
+from typing import Any
 
 from planificador.algoritmos_curso.backtracking import ResultadoBusqueda, resolver_backtracking
 from planificador.algoritmos_curso.branch_and_bound import resolver_branch_and_bound
@@ -17,6 +18,13 @@ from planificador.solver_edf import resolver_edf
 
 SOLVER_PREDETERMINADO = "cpsat"
 LIMITE_NODOS = 1_000_000  # corte de los solvers del curso en la consola
+# La búsqueda reproducible de CP-SAT es más lenta. Solo da siempre el mismo plan si
+# no se corta por tiempo, así que se le deja margen de sobra.
+LIMITE_REPRODUCIBLE_S = 10.0
+AVISO_REPRODUCIBLE_CORTADO = (
+    "CP-SAT se cortó por tiempo antes de probar el óptimo: aun en modo "
+    "reproducible, otra corrida puede dar un plan distinto."
+)
 
 _DIRECTOS: dict[str, Callable[..., Plan]] = {"cpsat": resolver_cpsat, "edf": resolver_edf}
 _DE_BUSQUEDA: dict[str, Callable[..., ResultadoBusqueda]] = {
@@ -48,6 +56,19 @@ class Ejecucion:
     def cortada_por_nodos(self) -> bool:
         """Si la búsqueda llegó al límite de nodos sin recorrer todo el árbol."""
         return self.solver in SOLVERS_DE_BUSQUEDA and self.plan.estado in ("FEASIBLE", "UNKNOWN")
+
+
+def con_modo_reproducible(dia: Dia, reproducible: bool) -> Dia:
+    """Copia del día con el modo de CP-SAT elegido. El día original no cambia."""
+    cambios: dict[str, Any] = {"reproducible": reproducible}
+    if reproducible:
+        cambios["limite_tiempo_s"] = max(dia.configuracion.limite_tiempo_s, LIMITE_REPRODUCIBLE_S)
+    return dia.model_copy(update={"configuracion": dia.configuracion.model_copy(update=cambios)})
+
+
+def puede_variar(dia: Dia, solver: str, plan: Plan) -> bool:
+    """Si se pidió un plan reproducible y CP-SAT se cortó antes de poder darlo."""
+    return dia.configuracion.reproducible and solver == "cpsat" and plan.estado == "FEASIBLE"
 
 
 def resolver_dia(

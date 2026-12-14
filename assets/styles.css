@@ -1,0 +1,63 @@
+/*
+ * Solo lo que no se puede pedir en .streamlit/config.toml. Se carga desde app.py.
+ * Los selectores usan data-testid, que no cambia entre versiones como las clases
+ * generadas.
+ */
+
+/* Cifras de ancho fijo. Las celdas de st.dataframe se dibujan en un canvas, así
+   que el CSS no llega a ellas. */
+[data-testid="stMetricValue"],
+[data-testid="stCaptionContainer"],
+[data-testid="stAlertContainer"],
+[data-testid="stTable"],
+[data-testid="stMarkdownContainer"],
+[data-testid="stNumberInputContainer"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Lo que flota lleva un borde de 1px en vez de sombra. */
+[data-testid="stElementToolbarButtonContainer"],
+[data-testid="stSelectboxVirtualDropdown"],
+[data-testid="stMultiSelectDropdown"],
+[data-testid="stMainMenuPopover"],
+[data-testid="stDateInputCalendar"],
+[data-testid="stDateTimeInputPopoverTime"],
+[data-testid="stDataFrameColumnMenu"],
+[data-testid="stDataFrameColumnVisibilityMenu"],
+[data-testid="stDataFrameTooltipContent"],
+[data-testid="stTooltipContent"] {
+  border: 1px solid rgba(128, 128, 128, 0.35) !important;
+  box-shadow: none !important;
+}
+
+/* Foco visible al usar el teclado. El azul es de la rampa del Gantt y contrasta
+   con los dos fondos. */
+[data-testid="stApp"] :focus-visible,
+[data-testid="stCheckbox"] label:has(input:focus-visible) {
+  outline: 2px solid #257de0 !important;
+  outline-offset: 2px;
+}
+
+/* Pestaña activa: el texto en el color del texto y el acento en el subrayado,
+   porque en tema oscuro el acento no alcanza contraste como letra. */
+[data-testid="stTab"][aria-selected="true"],
+[data-testid="stTab"][aria-selected="true"] p {
+  color: inherit !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-testid="stApp"] button,
+  [data-testid="stApp"] summary,
+  [data-testid="stApp"] input {
+    transition:
+      background-color 150ms ease-out,
+      border-color 150ms ease-out,
+      color 150ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-testid="stApp"] * {
+    transition: none !important;
+  }
+}

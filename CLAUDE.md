@@ -106,6 +106,7 @@ planificador/
 │   └── resultados/             # CSV, gráficos, RESUMEN.md, entorno.json y tests.txt
 ├── EVIDENCIA.md                # comandos, temas del curso y guion de demostración
 ├── .streamlit/config.toml      # sin telemetría ni pregunta de correo
+├── assets/styles.css           # estilos de la interfaz que el tema no cubre
 └── app.py                      # interfaz Streamlit: solo widgets y estado
 ```
 
@@ -300,7 +301,8 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
 - **Decisiones**:
   - gráficos con Altair (viene con Streamlit). El Gantt y E(t) son dos gráficos alineados: Streamlit recortaba el `vconcat`;
   - "en riesgo" es una probabilidad menor que 80 % (ajustable en la barra lateral);
-  - el modo reproducible viene encendido (interruptor en la barra lateral) y sube el límite de CP-SAT a 10 s: sin él, el mismo día daba varios planes de igual costo con distintas probabilidades. La consola no lo usa;
+  - el modo reproducible viene encendido (interruptor en la barra lateral) y sube el límite de CP-SAT a 10 s: sin él, el mismo día daba varios planes de igual costo con distintas probabilidades. En la consola es la opción `--reproducible`;
+  - el aspecto se define en `.streamlit/config.toml` (temas claro y oscuro, un solo azul de acento tomado de la rampa del Gantt); `assets/styles.css` solo cubre lo que el tema no puede, con selectores `data-testid`. Las celdas de `st.dataframe` son un canvas: el CSS no les llega;
   - los solvers del curso se limitan a días de 10 tareas y, en la interfaz, a 200 000 nodos (editable); las corridas cortadas se marcan. La consola conserva 1 000 000;
   - el día se edita con el mismo formato de los JSON, lo valida `Dia` y se puede descargar;
   - el flujo máximo explica un día infactible, no una omitida: las opcionales quedan fuera por tope, plazo duro, dependencia, horario o falta de espacio.
@@ -311,7 +313,7 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
 pip install -r requirements.txt
 pytest                        # todos los tests
 pytest tests/test_solver_cpsat.py -v
-python -m planificador datos/ejemplos/dia_universitario.json   # --solver para elegir otro
+python -m planificador datos/ejemplos/dia_universitario.json   # --solver para elegir otro, --reproducible
 python -m experimentos.comparacion   # --rapido para una prueba corta
 python -m experimentos.crecimiento   # --reiniciar descarta el avance guardado
 python -m experimentos.ablacion

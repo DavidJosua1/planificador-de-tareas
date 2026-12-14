@@ -1,6 +1,7 @@
 """Planifica un día desde la línea de comandos.
 
     python -m planificador <dia.json> [--solver cpsat|edf|backtracking|branch_and_bound|las_vegas]
+                                      [--reproducible]
 
 Muestra el plan, la probabilidad de cumplir cada plazo, las tareas que quedaron
 fuera con su motivo y el tiempo del solver. Termina con código 0 si hay plan, 1
@@ -8,6 +9,9 @@ si no lo hay y 2 si no se pudo leer el día.
 
 Los solvers del curso son para días pequeños: cortan a los `--limite-nodos`
 nodos y entonces muestran el mejor plan que hayan visto.
+
+`--reproducible` hace que CP-SAT dé siempre el mismo plan para el mismo día, como
+el interruptor de la interfaz. Los demás solvers ya lo hacen.
 """
 
 import argparse
@@ -15,10 +19,14 @@ import sys
 from collections.abc import Sequence
 
 from planificador.ejecucion import (
+    AVISO_REPRODUCIBLE_CORTADO,
     ESTADOS,
     LIMITE_NODOS,
+    LIMITE_REPRODUCIBLE_S,
     SOLVER_PREDETERMINADO,
     SOLVERS,
+    con_modo_reproducible,
+    puede_variar,
     resolver_dia,
 )
 from planificador.modelos import Dia, Plan, cargar_dia
@@ -99,6 +107,8 @@ def informe(dia: Dia, solver: str, plan: Plan, segundos: float, nodos: int | Non
     else:
         partes.append("No quedó ninguna tarea fuera.")
     avisos = [*plan.avisos, *([plan.motivo] if plan.motivo else [])]
+    if puede_variar(dia, solver, plan):
+        avisos.append(AVISO_REPRODUCIBLE_CORTADO)
     if avisos:
         partes.append("Avisos\n" + "\n".join(f"- {aviso}" for aviso in avisos))
     partes.append(esfuerzo)
@@ -122,6 +132,11 @@ def main(argumentos: Sequence[str] | None = None) -> int:
         default=LIMITE_NODOS,
         help=f"corte de los solvers del curso (por defecto {LIMITE_NODOS})",
     )
+    lector.add_argument(
+        "--reproducible",
+        action="store_true",
+        help=f"CP-SAT da siempre el mismo plan (límite de {LIMITE_REPRODUCIBLE_S:g} s)",
+    )
     opciones = lector.parse_args(argumentos)
 
     try:
@@ -129,6 +144,9 @@ def main(argumentos: Sequence[str] | None = None) -> int:
     except (OSError, ValueError) as error:  # incluye los errores de validación de pydantic
         print(f"No se pudo leer el día '{opciones.dia}': {error}", file=sys.stderr)
         return 2
+
+    if opciones.reproducible:
+        dia = con_modo_reproducible(dia, True)
 
     ejecucion = resolver_dia(dia, opciones.solver, opciones.limite_nodos)
     plan = ejecucion.plan
