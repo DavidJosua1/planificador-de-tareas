@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from planificador.energia import curva_energia, deficit_energia
 from planificador.modelos import ENERGIA_REQUERIDA, Configuracion, EventoFijo, Plan, Tarea
 from planificador.objetivo import contar_pares_pesados, franjas_de_trabajo, longitudes_de_racha
+from planificador.tope import es_descanso, franjas_de_eventos, rompe_el_tope, texto_tope
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,15 @@ def revisar_factibilidad(
         for d in t.depende_de:
             if d not in inicios or inicios[d] + por_id[d].duracion > a.inicio:
                 errores.append(f"'{t.id}' no respeta su dependencia '{d}'")
+
+    de_tareas = {
+        f
+        for a in plan.asignaciones
+        if not es_descanso(por_id[a.id_tarea], configuracion)
+        for f in range(a.inicio, a.fin)
+    }
+    if rompe_el_tope(de_tareas, franjas_de_eventos(eventos, configuracion), configuracion):
+        errores.append(f"se supera el tope de {texto_tope(configuracion)}")
 
     errores += [
         f"falta la tarea obligatoria '{t.id}'"

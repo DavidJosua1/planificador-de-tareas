@@ -102,7 +102,10 @@ class Configuracion(ModeloBase):
     energia: ParametrosEnergia = Field(default_factory=ParametrosEnergia)
     max_franjas_sin_descanso: Annotated[int, Field(ge=1)] = 4  # 2 h: penaliza leve
     max_franjas_sin_descanso_fuerte: Annotated[int, Field(ge=1)] = 6  # 3 h: penaliza fuerte
-    franjas_descanso: Annotated[int, Field(ge=1)] = 1
+    franjas_descanso: Annotated[int, Field(ge=1)] = 1  # pausa que corta una racha
+    # Tope obligatorio de las rachas que incluyen alguna tarea (ver tope.py): 3 h.
+    # None lo quita.
+    max_franjas_seguidas: Annotated[int, Field(ge=1)] | None = 6
     # Las tareas de estas categorías cuentan como pausa, no como trabajo.
     categorias_descanso: list[str] = Field(default_factory=lambda: ["comida", "descanso"])
     # Riesgo (Monte Carlo): la duración real es log-normal.
@@ -115,6 +118,9 @@ class Configuracion(ModeloBase):
     min_registros_factor: Annotated[int, Field(ge=1)] = 3
     limite_tiempo_s: Annotated[float, Field(gt=0)] = 1.0
     num_trabajadores: Annotated[int, Field(ge=1)] | None = None  # None: según los núcleos
+    # Búsqueda paralela determinista: con los mismos trabajadores sale siempre el
+    # mismo plan (si no se corta por tiempo), a cambio de tardar más.
+    reproducible: bool = False
 
 
 class Asignacion(ModeloBase):
@@ -133,7 +139,9 @@ class Plan(ModeloBase):
     omitidas: dict[str, str] = Field(default_factory=dict)  # id de tarea -> motivo
     avisos: list[str] = Field(default_factory=list)  # el plan existe, pero hay que saberlo
     motivo: str | None = None
-    costo: int | None = None  # valor del objetivo, en centésimas
+    # Valor del objetivo blando, en centésimas. Solo compara planes que incluyen
+    # la misma prioridad.
+    costo: int | None = None
 
 
 def _plazo_a_franja(valor: Any, fecha: date, inicio_dia: time) -> Any:

@@ -1,7 +1,12 @@
-"""Solver principal: modelo CP-SAT indexado por franja."""
+"""Solver principal: modelo CP-SAT indexado por franja.
+
+Se optimiza en dos etapas: primero el mayor valor de prioridad que se puede
+incluir y después, con ese valor fijo, el menor costo.
+"""
 
 import os
 from collections.abc import Collection
+from time import perf_counter
 
 from ortools.sat.python import cp_model
 
@@ -17,6 +22,7 @@ from planificador.objetivo import (
     niveles_descanso,
 )
 from planificador.solver_edf import resolver_edf
+from planificador.tope import texto_tope
 from planificador.validacion import ResultadoValidacion, analizar
 
 
@@ -58,7 +64,24 @@ class ModeloCPSAT:
         self._agregar_dependencias(tareas)
         self._agregar_capacidad_por_franja(configuracion.num_franjas)
         self._agregar_fatiga(configuracion)
-        self._agregar_descanso(eventos, configuracion)
+        self._agregar_rachas(eventos, configuracion)
+        self.prioridades = {t.id: t.prioridad for t in tareas}
+        self.valor = sum(t.prioridad * self.presente[t.id] for t in tareas)  # incluido
+        self.cp.minimize(sum(self._objetivo))
+
+    def fijar_valor(self, minimo: int, inicios: dict[str, int]) -> None:
+        """Segunda etapa: exige `minimo` de prioridad incluida y vuelve al costo.
+
+        `inicios` es la solución de la primera etapa y se da como sugerencia.
+        """
+        self.cp.add(self.valor >= minimo)
+        self.cp.clear_hints()
+        for i, literales in self.y.items():
+            self.cp.add_hint(self.presente[i], i in inicios)
+            if i in inicios:
+                self.cp.add_hint(self.inicio[i], inicios[i])
+                for t, v in literales.items():
+                    self.cp.add_hint(v, t == inicios[i])
         self.cp.minimize(sum(self._objetivo))
 
     def _agregar_tarea(
@@ -148,18 +171,14 @@ class ModeloCPSAT:
                 self._objetivo.append(costo * z)
                 self._cota_blanda += costo
 
-    def _agregar_descanso(
+    def _agregar_rachas(
         self, eventos: list[EventoFijo], configuracion: Configuracion
     ) -> None:
-        """exceso_f = 1 si la franja f es de trabajo y no hubo descanso antes.
-
-        Hay un exceso por cada nivel: "antes" son las `maximo` franjas previas.
-        Es el mismo conteo que `objetivo.costo_descanso`.
-        """
+        """Penalización escalonada y tope obligatorio del trabajo seguido."""
         niveles = [(m, c) for m, c in niveles_descanso(configuracion) if c > 0]
-        if not niveles:
+        maximo = configuracion.max_franjas_seguidas
+        if not niveles and maximo is None:
             return
-        num_franjas = configuracion.num_franjas
         ocupadas = {f for e in eventos for f in range(e.inicio, e.fin)}
         ocupadas |= {
             f
@@ -167,8 +186,8 @@ class ModeloCPSAT:
             if not es_descanso(self._por_id[i], configuracion)
             for f in range(s, s + self._por_id[i].duracion)
         }
-        trabajo = []  # 1, 0 o una expresión que vale 0 o 1
-        for f in range(num_franjas):
+        libre = []  # trabajo de tareas por decidir: 0 o una expresión que vale 0 o 1
+        for f in range(configuracion.num_franjas):
             cubren = [
                 v
                 for i, literales in self.y.items()
@@ -176,17 +195,51 @@ class ModeloCPSAT:
                 for t, v in literales.items()
                 if t <= f < t + self._por_id[i].duracion
             ]
-            trabajo.append(1 if f in ocupadas else sum(cubren))
-
+            libre.append(sum(cubren) if cubren else 0)
+        trabajo = [1 if f in ocupadas else libre[f] for f in range(configuracion.num_franjas)]
         activa = self._franjas_activas(trabajo, configuracion.franjas_descanso)
+        self._penalizar_descanso(trabajo, activa, niveles)
+        if maximo is not None:
+            self._limitar_rachas(libre, activa, configuracion)
+
+    def _penalizar_descanso(
+        self, trabajo: list, activa: list, niveles: list[tuple[int, int]]
+    ) -> None:
+        """exceso_f = 1 si la franja f es de trabajo y no hubo descanso antes.
+
+        Hay un exceso por cada nivel: "antes" son las `maximo` franjas previas.
+        Es el mismo conteo que `objetivo.costo_descanso`.
+        """
         for maximo, costo in niveles:
-            for f in range(maximo, num_franjas):
+            for f in range(maximo, len(trabajo)):
                 if isinstance(trabajo[f], int) and trabajo[f] == 0:
                     continue
                 exceso = self.cp.new_bool_var(f"exceso_{maximo}_{f}")
                 self.cp.add(exceso >= trabajo[f] + sum(activa[f - maximo : f]) - maximo)
                 self._objetivo.append(costo * exceso)
                 self._cota_blanda += costo
+
+    def _limitar_rachas(self, libre: list, activa: list, configuracion: Configuracion) -> None:
+        """Ninguna ventana de maximo + 1 franjas activas puede contener una tarea.
+
+        Con la pausa de una franja, una franja activa que no es de clase es de una
+        tarea, así que basta con limitar cada ventana que tenga alguna franja por
+        decidir; es una restricción mucho más fuerte para el solver. Con pausas
+        más largas puede ser un hueco corto entre clases, que no infringe nada, y
+        hay que condicionar a que la franja tenga una tarea.
+        """
+        maximo = configuracion.max_franjas_seguidas
+        for a in range(len(libre) - maximo):
+            ventana = range(a, a + maximo + 1)
+            por_decidir = [f for f in ventana if not isinstance(libre[f], int)]
+            if not por_decidir:
+                continue
+            activas = sum(activa[f] for f in ventana)
+            if configuracion.franjas_descanso == 1:
+                self.cp.add(activas <= maximo)
+            else:
+                for f in por_decidir:
+                    self.cp.add(activas + libre[f] <= maximo + 1)
 
     def priorizar_estabilidad(
         self, previos: dict[str, int], obligatorias: Collection[str] = ()
@@ -246,6 +299,7 @@ def ejecutar(modelo: ModeloCPSAT, configuracion: Configuracion) -> tuple[int, di
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = configuracion.limite_tiempo_s
     solver.parameters.num_workers = configuracion.num_trabajadores or os.cpu_count() or 1
+    solver.parameters.interleave_search = configuracion.reproducible
     estado = solver.solve(modelo.cp)
     if estado == cp_model.MODEL_INVALID:
         raise RuntimeError(f"Modelo CP-SAT inválido: {modelo.cp.validate()}")
@@ -258,12 +312,74 @@ def ejecutar(modelo: ModeloCPSAT, configuracion: Configuracion) -> tuple[int, di
     }
 
 
+def ejecutar_por_etapas(
+    modelo: ModeloCPSAT, configuracion: Configuracion
+) -> tuple[int, dict[str, int]]:
+    """Maximiza la prioridad incluida y, sin perderla, minimiza el costo.
+
+    El límite de tiempo es para las dos etapas juntas; a la segunda se le deja al
+    menos un 10 %. Es "OPTIMAL" solo si se probaron las dos. Modifica el modelo,
+    así que sirve para una sola resolución.
+    """
+    modelo.cp.maximize(modelo.valor)
+    comienzo = perf_counter()
+    estado, inicios = ejecutar(modelo, configuracion)
+    if estado not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return estado, {}
+    modelo.fijar_valor(sum(modelo.prioridades[i] for i in inicios), inicios)
+    limite = configuracion.limite_tiempo_s
+    restante = max(limite - (perf_counter() - comienzo), limite / 10)
+    segundo, mejores = ejecutar(
+        modelo, configuracion.model_copy(update={"limite_tiempo_s": restante})
+    )
+    if segundo not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return cp_model.FEASIBLE, inicios
+    optimo = estado == segundo == cp_model.OPTIMAL
+    return (cp_model.OPTIMAL if optimo else cp_model.FEASIBLE), mejores
+
+
+def _el_tope_impide(
+    tareas: list[Tarea], eventos: list[EventoFijo], configuracion: Configuracion
+) -> bool:
+    """Si un día sin solución la tendría al quitar el tope."""
+    if configuracion.max_franjas_seguidas is None:
+        return False
+    sin_tope = configuracion.model_copy(update={"max_franjas_seguidas": None})
+    validacion = analizar(tareas, eventos, sin_tope)
+    if not validacion.es_valido:
+        return False
+    estado, _ = ejecutar(ModeloCPSAT(tareas, eventos, sin_tope, validacion), sin_tope)
+    return estado in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+
+
+def _fuera_por_el_tope(
+    tareas: list[Tarea],
+    eventos: list[EventoFijo],
+    configuracion: Configuracion,
+    inicios: dict[str, int],
+    pendientes: list[str],
+) -> set[str]:
+    """Pendientes que entrarían, sin el tope, en un plan de más prioridad que este."""
+    sin_tope = configuracion.model_copy(update={"max_franjas_seguidas": None})
+    modelo = ModeloCPSAT(tareas, eventos, sin_tope, analizar(tareas, eventos, sin_tope))
+    modelo.cp.add(modelo.valor > sum(modelo.prioridades[i] for i in inicios))
+    faltan = set(pendientes)
+    while faltan:
+        modelo.cp.maximize(sum(modelo.presente[i] for i in faltan))
+        _, libres = ejecutar(modelo, sin_tope)
+        nuevas = faltan & libres.keys()
+        if not nuevas:
+            break
+        faltan -= nuevas
+    return set(pendientes) - faltan
+
+
 def resolver_cpsat(
     tareas: list[Tarea],
     eventos: list[EventoFijo],
     configuracion: Configuracion | None = None,
 ) -> Plan:
-    """Arma el plan de menor costo.
+    """Arma el plan que más prioridad incluye y, entre esos, el de menor costo.
 
     El estado es "OPTIMAL" si se probó el óptimo y "FEASIBLE" si se cortó por
     tiempo. Sin solución posible devuelve un plan vacío con el motivo. Si no
@@ -276,16 +392,21 @@ def resolver_cpsat(
     # Chequeo rápido: si el flujo no alcanza, se explica sin construir el modelo.
     flujo = comprobar_factibilidad(tareas, eventos, configuracion, validacion)
     if not flujo.factible:
-        return Plan(estado="INFEASIBLE", motivo=flujo.explicacion(tareas, configuracion))
+        motivo = flujo.explicacion(tareas, configuracion)
+        if configuracion.max_franjas_seguidas is not None:
+            sin_tope = configuracion.model_copy(update={"max_franjas_seguidas": None})
+            if comprobar_factibilidad(tareas, eventos, sin_tope).factible:
+                motivo += f" Cuenta el tope de {texto_tope(configuracion)}."
+        return Plan(estado="INFEASIBLE", motivo=motivo)
 
     modelo = ModeloCPSAT(tareas, eventos, configuracion, validacion)
-    estado, inicios = ejecutar(modelo, configuracion)
+    estado, inicios = ejecutar_por_etapas(modelo, configuracion)
 
     if estado == cp_model.INFEASIBLE:
-        return Plan(
-            estado="INFEASIBLE",
-            motivo="Las tareas obligatorias no caben juntas respetando las restricciones",
-        )
+        motivo = "Las tareas obligatorias no caben juntas respetando las restricciones"
+        if _el_tope_impide(tareas, eventos, configuracion):
+            motivo = f"Las tareas obligatorias no caben sin pasar el tope de {texto_tope(configuracion)}"
+        return Plan(estado="INFEASIBLE", motivo=motivo)
     if estado == cp_model.UNKNOWN:
         respaldo = resolver_edf(tareas, eventos, configuracion)
         if respaldo.estado != "FEASIBLE":
@@ -299,4 +420,7 @@ def resolver_cpsat(
         validacion.sin_hueco,
         configuracion,
         estado="OPTIMAL" if estado == cp_model.OPTIMAL else "FEASIBLE",
+        explicar=lambda pendientes: _fuera_por_el_tope(
+            tareas, eventos, configuracion, inicios, pendientes
+        ),
     )

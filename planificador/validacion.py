@@ -8,6 +8,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from planificador.modelos import Configuracion, EventoFijo, Tarea
+from planificador.tope import es_descanso, franjas_de_eventos, rompe_el_tope, texto_tope
 
 
 class ErrorDependencias(ValueError):
@@ -162,10 +163,11 @@ def obligatorias_efectivas(tareas: list[Tarea]) -> set[str]:
 
 
 def _inicios_propios(
-    tarea: Tarea, eventos: list[EventoFijo], num_franjas: int
+    tarea: Tarea, eventos: list[EventoFijo], configuracion: Configuracion
 ) -> tuple[list[int], str | None]:
     """Inicios posibles sin mirar dependencias, y el motivo si no queda ninguno."""
     d = tarea.duracion
+    num_franjas = configuracion.num_franjas
     inicios = list(range(num_franjas - d + 1))
     if not inicios:
         return [], f"dura {d} franjas y el día solo tiene {num_franjas}"
@@ -178,6 +180,17 @@ def _inicios_propios(
     inicios = [s for s in inicios if all(s + d <= e.inicio or s >= e.fin for e in eventos)]
     if not inicios:
         return [], "no hay un hueco libre suficiente entre los eventos fijos"
+
+    maximo = configuracion.max_franjas_seguidas
+    if maximo is not None and not es_descanso(tarea, configuracion):
+        clases = franjas_de_eventos(eventos, configuracion)
+        inicios = [
+            s for s in inicios if not rompe_el_tope(set(range(s, s + d)), clases, configuracion)
+        ]
+        if not inicios:
+            if d > maximo:
+                return [], f"dura más que el tope de {texto_tope(configuracion)}"
+            return [], f"junto a las clases superaría el tope de {texto_tope(configuracion)}"
 
     if tarea.plazo_duro and tarea.plazo is not None:
         inicios = [s for s in inicios if s + d <= tarea.plazo]
@@ -203,7 +216,7 @@ def podar_dominios(
     # Hacia adelante: ventanas, eventos, plazo y fin más temprano de las dependencias.
     for i in orden:
         tarea = por_id[i]
-        inicios, motivo = _inicios_propios(tarea, eventos, configuracion.num_franjas)
+        inicios, motivo = _inicios_propios(tarea, eventos, configuracion)
         for d in tarea.depende_de:
             if not inicios:
                 break

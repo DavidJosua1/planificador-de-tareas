@@ -3,7 +3,8 @@
 Se decide una tarea por nivel del árbol: cada uno de sus inicios posibles (los
 dominios ya podados por `validacion`) o dejarla fuera, si no es obligatoria. Una
 rama se abandona en cuanto hay un solapamiento o una dependencia rota. Al llegar
-a una hoja se calcula el costo del plan y se guarda el mejor.
+a una hoja se compara el plan (primero la prioridad omitida, después el costo) y
+se guarda el mejor.
 
 `Busqueda` es el núcleo que reutilizan branch and bound y Las Vegas: ellos solo
 cambian el orden de exploración y la poda.
@@ -29,6 +30,7 @@ from planificador.objetivo import (
     costo_par_pesado,
     franjas_de_trabajo,
 )
+from planificador.tope import es_descanso, franjas_de_eventos, pasa_al_agregar
 from planificador.validacion import ResultadoValidacion, analizar
 
 
@@ -78,9 +80,11 @@ class Busqueda:
         self.inicios: dict[str, int] = {}
         self.omitidas: set[str] = set()
         self.ocupadas: set[int] = set()  # los eventos ya están fuera de los dominios
+        self.clases = franjas_de_eventos(eventos, configuracion)
+        self.trabajo = set(self.clases)  # más las de las ubicadas que no son pausa
 
         self.mejor_inicios: dict[str, int] | None = None
-        self.mejor_costo: int | None = None
+        self.mejor_clave: tuple[int, int] | None = None  # (prioridad omitida, costo)
         self.nodos = 0
         self.limite: int | None = None  # nodo en el que se interrumpe la búsqueda
         self.orden = self.ordenar_tareas()
@@ -102,7 +106,7 @@ class Busqueda:
     # --- Restricciones y costo -----------------------------------------------
 
     def puede_ubicar(self, tarea: Tarea, inicio: int) -> bool:
-        """Sin solapamiento y sin romper dependencias con lo ya decidido."""
+        """Sin solapamiento, sin romper dependencias y sin pasar el tope."""
         fin = inicio + tarea.duracion
         if not self.ocupadas.isdisjoint(range(inicio, fin)):
             return False
@@ -111,7 +115,11 @@ class Busqueda:
                 return False
             if d in self.inicios and self.inicios[d] + self.por_id[d].duracion > inicio:
                 return False
-        return all(j not in self.inicios or fin <= self.inicios[j] for j in self.sucesoras[tarea.id])
+        if any(j in self.inicios and fin > self.inicios[j] for j in self.sucesoras[tarea.id]):
+            return False
+        return es_descanso(tarea, self.configuracion) or not pasa_al_agregar(
+            self.trabajo, inicio, fin, self.configuracion
+        )
 
     def puede_omitir(self, tarea: Tarea) -> bool:
         """No es obligatoria y ninguna tarea ya ubicada depende de ella."""
@@ -129,6 +137,10 @@ class Busqueda:
         pares = contar_pares_pesados(self.tareas, self.inicios)
         return costo_par_pesado(c) * pares + costo_descanso(trabajo, c)
 
+    def prioridad_omitida(self) -> int:
+        """Prioridad que la rama actual ya dejó fuera."""
+        return sum(self.por_id[i].prioridad for i in self.omitidas)
+
     # --- Recorrido -----------------------------------------------------------
 
     def explorar(self, nivel: int = 0, costo: int = 0) -> None:
@@ -138,9 +150,9 @@ class Busqueda:
         self.nodos += 1
 
         if nivel == len(self.orden):
-            total = costo + self.costo_acoplado()
-            if self.mejor_costo is None or total < self.mejor_costo:
-                self.mejor_costo, self.mejor_inicios = total, dict(self.inicios)
+            clave = (self.prioridad_omitida(), costo + self.costo_acoplado())
+            if self.mejor_clave is None or clave < self.mejor_clave:
+                self.mejor_clave, self.mejor_inicios = clave, dict(self.inicios)
             return
         if self.podar(nivel, costo):
             return
@@ -154,9 +166,12 @@ class Busqueda:
                     self.omitidas.remove(tarea.id)
             elif self.puede_ubicar(tarea, inicio):
                 franjas = range(inicio, inicio + tarea.duracion)
+                trabaja = () if es_descanso(tarea, self.configuracion) else franjas
                 self.inicios[tarea.id] = inicio
                 self.ocupadas.update(franjas)
+                self.trabajo.update(trabaja)
                 self.explorar(nivel + 1, costo + self.costos[tarea.id][inicio])
+                self.trabajo.difference_update(trabaja)
                 self.ocupadas.difference_update(franjas)
                 del self.inicios[tarea.id]
 
@@ -165,6 +180,7 @@ class Busqueda:
         self.inicios.clear()
         self.omitidas.clear()
         self.ocupadas.clear()
+        self.trabajo = set(self.clases)
 
     def resultado(self, completa: bool, reinicios: int = 0) -> ResultadoBusqueda:
         """Arma la respuesta. `completa` indica que se recorrió todo el árbol."""
@@ -216,7 +232,7 @@ def resolver_backtracking(
     configuracion: Configuracion | None = None,
     limite_nodos: int | None = None,
 ) -> ResultadoBusqueda:
-    """Plan de menor costo por enumeración de todos los planes válidos.
+    """El mejor plan por enumeración de todos los planes válidos.
 
     Con `limite_nodos` se corta antes y devuelve el mejor plan visto.
     """

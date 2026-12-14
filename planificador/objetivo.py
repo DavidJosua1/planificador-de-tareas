@@ -1,5 +1,11 @@
 """Función de costo del plan, compartida por todos los solvers.
 
+Los planes se comparan en orden estricto (`clave_plan`):
+
+1. menor prioridad omitida: nunca se deja fuera algo que cabe para mejorar los
+   términos blandos,
+2. entre planes con el mismo valor incluido, menor costo.
+
 Los costos son enteros en centésimas porque CP-SAT solo acepta coeficientes
 enteros. Menor es mejor.
 
@@ -20,6 +26,7 @@ y su percentil 90 es P90. Se penaliza cuando inicio + P90 supera el plazo, es
 decir, cuando fin + colchón lo supera, con colchón = P90 - d.
 """
 
+from collections.abc import Callable
 from math import exp
 from statistics import NormalDist
 
@@ -35,6 +42,13 @@ from planificador.modelos import (
     Tarea,
 )
 from planificador.tiempo import FRANJAS_POR_DIA
+from planificador.tope import (
+    cabe_sin_tope,
+    es_descanso,
+    franjas_de_eventos,
+    texto_tope,
+)
+from planificador.validacion import analizar
 
 ESCALA = 100
 PERCENTIL_MARGEN = 0.9
@@ -107,11 +121,6 @@ def niveles_descanso(configuracion: Configuracion) -> tuple[tuple[int, int], ...
         (c.max_franjas_sin_descanso, round(ESCALA * c.w_descanso)),
         (c.max_franjas_sin_descanso_fuerte, round(ESCALA * c.w_descanso_fuerte)),
     )
-
-
-def es_descanso(tarea: Tarea, configuracion: Configuracion) -> bool:
-    """Indica si la tarea cuenta como pausa y no como trabajo (p. ej., el almuerzo)."""
-    return tarea.categoria in configuracion.categorias_descanso
 
 
 def franjas_de_trabajo(
@@ -187,13 +196,120 @@ def costo_plan(
     return total + costo_descanso(trabajo, configuracion)
 
 
-def _motivo_omision(tarea: Tarea, inicios: dict[str, int], sin_hueco: dict[str, str]) -> str:
+def prioridad_omitida(tareas: list[Tarea], inicios: dict[str, int]) -> int:
+    """Suma de las prioridades de las tareas que quedaron fuera."""
+    return sum(t.prioridad for t in tareas if t.id not in inicios)
+
+
+def clave_plan(
+    tareas: list[Tarea],
+    eventos: list[EventoFijo],
+    inicios: dict[str, int],
+    configuracion: Configuracion,
+) -> tuple[int, int]:
+    """Criterio con el que se ordenan los planes; menor es mejor."""
+    return (
+        prioridad_omitida(tareas, inicios),
+        costo_plan(tareas, eventos, inicios, configuracion),
+    )
+
+
+def _hay_hueco(
+    tarea: Tarea,
+    inicios: dict[str, int],
+    por_id: dict[str, Tarea],
+    dominio: list[int],
+) -> bool:
+    """Si en el plan queda un hueco donde la tarea cabría sin exigir el tope."""
+    ocupadas = {f for i, s in inicios.items() for f in range(s, s + por_id[i].duracion)}
+    minimo = max((inicios[d] + por_id[d].duracion for d in tarea.depende_de), default=0)
+    return any(
+        s >= minimo and ocupadas.isdisjoint(range(s, s + tarea.duracion)) for s in dominio
+    )
+
+
+def _cabe_reorganizando(
+    tarea: Tarea,
+    inicios: dict[str, int],
+    por_id: dict[str, Tarea],
+    dominios: dict[str, list[int]],
+    franjas_libres: int,
+) -> bool:
+    """Si sin tope hay un plan con la tarea, quizá en lugar de una menos prioritaria."""
+    dentro = [por_id[i] for i in inicios]
+    necesarias = {d for t in dentro for d in t.depende_de}
+    cambiables = [
+        None,
+        *[t for t in dentro if t.prioridad < tarea.prioridad
+          and not t.obligatoria and t.id not in necesarias],
+    ]
+    return any(
+        cabe_sin_tope([t for t in dentro if t is not otra] + [tarea], dominios, franjas_libres)
+        for otra in cambiables
+    )
+
+
+def _motivo_omision(
+    tarea: Tarea, inicios: dict[str, int], sin_hueco: dict[str, str]
+) -> str | None:
     if tarea.id in sin_hueco:
         return sin_hueco[tarea.id]
     for dependencia in tarea.depende_de:
         if dependencia not in inicios:
             return f"depende de '{dependencia}', que quedó fuera"
-    return "no cupo junto con las demás tareas elegidas"
+    return None
+
+
+def motivos_de_omision(
+    tareas: list[Tarea],
+    eventos: list[EventoFijo],
+    inicios: dict[str, int],
+    sin_hueco: dict[str, str],
+    configuracion: Configuracion,
+    optimo: bool,
+    dominios_sin_tope: dict[str, list[int]] | None = None,
+    explicar: Callable[[list[str]], set[str]] | None = None,
+) -> dict[str, str]:
+    """Por qué quedó fuera cada tarea sin inicio.
+
+    Se culpa al tope solo si se puede demostrar. Con un hueco libre en el plan, el
+    tope es lo único que la rechaza. Si el plan es óptimo, también basta con que
+    sin tope exista uno mejor que la incluya: `explicar` recibe las ids pendientes
+    y devuelve las que cumplen eso. Sin `explicar` se buscan con un backtracking,
+    suficiente para días pequeños.
+    """
+    motivos = {
+        t.id: _motivo_omision(t, inicios, sin_hueco) for t in tareas if t.id not in inicios
+    }
+    pendientes = [i for i, motivo in motivos.items() if motivo is None]
+    if pendientes and configuracion.max_franjas_seguidas is not None:
+        sin_tope = configuracion.model_copy(update={"max_franjas_seguidas": None})
+        if dominios_sin_tope is None:
+            dominios_sin_tope = analizar(tareas, eventos, sin_tope).dominios
+        por_id = {t.id: t for t in tareas}
+        libres = configuracion.num_franjas - len(franjas_de_eventos(eventos, configuracion))
+        de_trabajo = [i for i in pendientes if not es_descanso(por_id[i], configuracion)]
+        por_tope = {
+            i
+            for i in de_trabajo
+            if _hay_hueco(por_id[i], inicios, por_id, dominios_sin_tope[i])
+        }
+        resto = [i for i in de_trabajo if i not in por_tope]
+        if optimo and resto:
+            por_tope |= (
+                explicar(resto)
+                if explicar
+                else {
+                    i
+                    for i in resto
+                    if _cabe_reorganizando(por_id[i], inicios, por_id, dominios_sin_tope, libres)
+                }
+            )
+        for i in por_tope:
+            motivos[i] = (
+                f"quedó fuera por el tope de {texto_tope(configuracion)}: sin él habría cabido"
+            )
+    return {i: m or "no cupo junto con las demás tareas elegidas" for i, m in motivos.items()}
 
 
 def construir_plan(
@@ -204,6 +320,8 @@ def construir_plan(
     configuracion: Configuracion,
     estado: EstadoPlan,
     motivo: str | None = None,
+    dominios_sin_tope: dict[str, list[int]] | None = None,
+    explicar: Callable[[list[str]], set[str]] | None = None,
 ) -> Plan:
     """Arma el `Plan` a partir de los inicios elegidos por un solver."""
     asignaciones = [
@@ -215,8 +333,15 @@ def construir_plan(
         estado=estado,
         motivo=motivo,
         asignaciones=sorted(asignaciones, key=lambda a: a.inicio),
-        omitidas={
-            t.id: _motivo_omision(t, inicios, sin_hueco) for t in tareas if t.id not in inicios
-        },
+        omitidas=motivos_de_omision(
+            tareas,
+            eventos,
+            inicios,
+            sin_hueco,
+            configuracion,
+            optimo=estado == "OPTIMAL",
+            dominios_sin_tope=dominios_sin_tope,
+            explicar=explicar,
+        ),
         costo=costo_plan(tareas, eventos, inicios, configuracion),
     )

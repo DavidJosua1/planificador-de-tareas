@@ -8,7 +8,8 @@ mejor[i][c] = mayor valor con los primeros i objetos y capacidad c:
 La selección se reconstruye recorriendo la tabla desde el final.
 
 Es una línea base: solo cuenta franjas, así que no garantiza que las elegidas
-quepan de forma contigua ni respeta ventanas, plazos o dependencias.
+quepan de forma contigua ni respeta ventanas, plazos, dependencias o el tope de
+trabajo seguido.
 
 Complejidad temporal y espacial: O(n·C), con n objetos y capacidad C. Es
 pseudopolinomial: polinomial en el valor de C, no en sus dígitos.

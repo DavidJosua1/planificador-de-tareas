@@ -15,6 +15,7 @@ from math import inf
 from planificador.estructuras.heap import MinHeap
 from planificador.modelos import Configuracion, EventoFijo, Plan, Tarea
 from planificador.objetivo import construir_plan
+from planificador.tope import es_descanso, franjas_de_eventos, pasa_al_agregar
 from planificador.validacion import ResultadoValidacion, analizar
 
 
@@ -41,11 +42,13 @@ def _plazos_efectivos(
 
 def _asignar(
     tareas: list[Tarea],
+    eventos: list[EventoFijo],
     validacion: ResultadoValidacion,
-    num_franjas: int,
+    configuracion: Configuracion,
     obligatorias_primero: bool,
 ) -> dict[str, int]:
     """Una pasada voraz. Devuelve el inicio de cada tarea que logró ubicar."""
+    num_franjas = configuracion.num_franjas
     por_id = {t.id: t for t in tareas}
     plazos = _plazos_efectivos(tareas, validacion, num_franjas)
     claves = {
@@ -67,15 +70,22 @@ def _asignar(
     listas = MinHeap(claves[i] for i in faltan if faltan[i] == 0)
     ocupada = [False] * num_franjas  # los eventos ya están fuera de los dominios
     inicios: dict[str, int] = {}
+    # Clases y tareas ubicadas que no son pausa.
+    trabajo = franjas_de_eventos(eventos, configuracion)
     while listas:
         tarea = por_id[listas.extraer_minimo()[-1]]
         if all(d in inicios for d in tarea.depende_de):
             minimo = max((inicios[d] + por_id[d].duracion for d in tarea.depende_de), default=0)
             for s in validacion.dominios[tarea.id]:
-                if s >= minimo and not any(ocupada[s : s + tarea.duracion]):
-                    inicios[tarea.id] = s
-                    ocupada[s : s + tarea.duracion] = [True] * tarea.duracion
-                    break
+                if s < minimo or any(ocupada[s : s + tarea.duracion]):
+                    continue
+                if not es_descanso(tarea, configuracion):
+                    if pasa_al_agregar(trabajo, s, s + tarea.duracion, configuracion):
+                        continue
+                    trabajo.update(range(s, s + tarea.duracion))
+                inicios[tarea.id] = s
+                ocupada[s : s + tarea.duracion] = [True] * tarea.duracion
+                break
         for j in sucesoras[tarea.id]:
             faltan[j] -= 1
             if faltan[j] == 0:
@@ -99,7 +109,7 @@ def resolver_edf(
         return Plan(estado="INFEASIBLE", motivo="; ".join(validacion.errores))
 
     for obligatorias_primero in (False, True):
-        inicios = _asignar(tareas, validacion, configuracion.num_franjas, obligatorias_primero)
+        inicios = _asignar(tareas, eventos, validacion, configuracion, obligatorias_primero)
         fuera = sorted(validacion.obligatorias - inicios.keys())
         if not fuera:
             return construir_plan(

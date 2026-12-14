@@ -113,7 +113,10 @@ def test_el_margen_sube_las_probabilidades_del_dia_pequeno() -> None:
     dia = cargar_dia("datos/ejemplos/dia_pequeno.json")
     riesgos = []
     for w_margen in (0, dia.configuracion.w_margen):
-        conf = dia.configuracion.model_copy(update={"w_margen": w_margen})
+        # Sin el tope: con él, en este día la lectura queda fuera (ver test_tope).
+        conf = dia.configuracion.model_copy(
+            update={"w_margen": w_margen, "max_franjas_seguidas": None}
+        )
         plan = resolver_cpsat(dia.tareas, dia.eventos, conf)
         riesgos.append(simular_riesgo(plan, dia.tareas, dia.eventos, conf))
     sin, con = riesgos

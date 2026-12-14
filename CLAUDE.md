@@ -54,7 +54,8 @@ Cada uno de estos módulos lleva en su docstring la complejidad temporal del alg
 - `ortools` (CP-SAT)
 - `pydantic` (modelos y validación de datos)
 - `numpy` (Monte Carlo)
-- `scipy` (ajuste de la curva de energía)
+- `scipy` (ajuste de la curva de energía y prueba de Wilcoxon)
+- `matplotlib` (gráficos de los experimentos)
 - `pytest` (tests)
 - `streamlit` (interfaz, solo en la fase 6)
 
@@ -71,6 +72,7 @@ planificador/
 │   ├── tiempo.py               # conversión hora <-> franja
 │   ├── validacion.py           # DFS de ciclos, orden topológico, ruta crítica, poda de dominios
 │   ├── energia.py              # curva E(t), déficit de energía, ajuste por mínimos cuadrados
+│   ├── tope.py                 # tope obligatorio de trabajo seguido
 │   ├── objetivo.py             # función de costo común a todos los solvers
 │   ├── solver_cpsat.py         # modelo CP-SAT
 │   ├── solver_edf.py           # respaldo voraz EDF con heap propio
@@ -91,7 +93,13 @@ planificador/
 │   └── generador_instancias.py # instancias aleatorias con semilla fija
 ├── tests/
 ├── datos/ejemplos/             # días de ejemplo en JSON
-├── experimentos/               # scripts de comparación y ablación
+├── experimentos/
+│   ├── comun.py                # instancias, CSV, avance guardado y estadística
+│   ├── comparacion.py          # solvers, flujo máximo y mochila
+│   ├── crecimiento.py          # tiempo vs. número de tareas
+│   ├── ablacion.py             # energía × corrección × margen
+│   ├── graficos.py
+│   └── resultados/             # CSV, gráficos y resumen de hallazgos
 └── app.py                      # interfaz Streamlit (fase 6)
 ```
 
@@ -132,7 +140,7 @@ planificador/
 | `inicio` | int |
 | `fin` | int |
 
-`Configuracion` incluye: inicio del día, número de franjas, pesos (`w_prioridad`, `w_urgencia`, `w_energia`, `w_fatiga`, `w_descanso`, `w_descanso_fuerte`, `w_omitir`, `w_margen`), parámetros de E(t), regla de descanso, parámetros de riesgo y aprendizaje (`sigma_duracion`, `factor_sesgo_inicial`, `min_registros_factor`) y límite de tiempo del solver.
+`Configuracion` incluye: inicio del día, número de franjas, pesos (`w_prioridad`, `w_urgencia`, `w_energia`, `w_fatiga`, `w_descanso`, `w_descanso_fuerte`, `w_omitir`, `w_margen`), parámetros de E(t), regla de descanso y tope (`franjas_descanso = 1`, `max_franjas_seguidas = 6`), parámetros de riesgo y aprendizaje (`sigma_duracion`, `factor_sesgo_inicial`, `min_registros_factor`) y límite de tiempo del solver.
 
 ## Modelo CP-SAT
 
@@ -142,39 +150,60 @@ planificador/
 - `IntervalVar` opcional con literal de presencia `o_i`,
 - literales `y[i][t]` = la tarea i empieza en la franja t (`AddExactlyOne` condicionado a `o_i`).
 
+**Tope de trabajo seguido** (decisión de la fase 5, `tope.py`):
+
+- Una racha son franjas de trabajo sin una pausa de al menos `franjas_descanso` (30 min). Ninguna racha **que incluya una tarea** puede pasar de `max_franjas_seguidas` (6 franjas = 3 h; `None` lo quita).
+- Las rachas formadas solo por clases o eventos (o por tareas ya empezadas, al replanificar) se respetan, pero no se les puede pegar trabajo. "comida" y "descanso" cuentan como pausa.
+- Vale en CP-SAT, EDF, backtracking, branch and bound y Las Vegas, y `metricas.py` lo cuenta como restricción dura. Como añadir trabajo nunca acorta una racha, también poda los dominios en `validacion.py`.
+- En CP-SAT, con pausa de una franja: en toda ventana de 7 franjas que no sea solo clases, a lo más 6 activas.
+- **Motivo de las omitidas:** se culpa al tope solo si se demuestra (hay un hueco que solo el tope prohíbe o, con el plan óptimo, existe sin tope uno de más prioridad que la incluye). CP-SAT lo comprueba con una resolución más sin tope.
+- **Límite conocido:** una tarea de más de 3 h (también una cuya duración corregida las pase) no se puede programar; hay que partirla a mano.
+
 **Chequeo previo:** antes de construir el modelo, `resolver_cpsat` llama a `flujo_maximo.py`. Si las obligatorias no caben, devuelve un `Plan` infactible sin ejecutar CP-SAT y lo explica con el **corte mínimo**: qué tareas compiten, cuántas franjas necesitan, cuántas tienen permitidas y cuántas faltan. Es una relajación; si no detecta nada, decide CP-SAT.
 
 **Restricciones duras:**
 
+- El tope de trabajo seguido (arriba).
 - `AddNoOverlap` sobre todas las tareas y los eventos fijos (los eventos son intervalos fijos).
 - Tareas obligatorias: `o_i = 1`.
 - Plazo duro: `e_i <= plazo_i`.
 - Dominio de `s_i` limitado a sus ventanas (`Domain.FromIntervals`), ya podado por `validacion.py`.
 - Dependencias: `s_j >= e_i`.
 
-**Objetivo a minimizar** (pesos escalados a enteros):
+**Objetivo en dos etapas** (decisión de la fase 5):
+
+1. **Maximizar la prioridad incluida**, `Σ p_i · o_i`.
+2. Con ese valor fijo (`Σ p_i · o_i >= V`), **minimizar el costo** de abajo, con la solución de la primera etapa como sugerencia.
+
+`ejecutar_por_etapas` reparte `limite_tiempo_s` entre las dos (la segunda recibe al menos un 10 %). El estado es `OPTIMAL` solo si se probaron ambas. Todos los solvers comparan con el mismo criterio, `objetivo.clave_plan`: (prioridad omitida, costo). `Plan.costo` solo compara planes que incluyen la misma prioridad.
+
+**Por qué dos etapas:** con un solo objetivo, el descanso escalonado llegaba a costar más que omitir, y en 28 de 120 instancias quedaba fuera una tarea que cabía.
+
+**Por qué el tope:** con solo las dos etapas, el descanso ya no frenaba nada y en esas 28 la racha con tareas llegó a 11.7 h de media. Con el tope queda en 3 h como máximo; a cambio incluyen un 7 % menos de prioridad (1000 frente a 1076) y omiten 67 tareas en vez de 19.
+
+**Costo a minimizar en la segunda etapa** (pesos escalados a enteros):
 
 - prioridad y urgencia: `w_P · p_i · t̂` y `w_U · u_i · t̂` por cada `y[i][t]`, donde t̂ es la franja normalizada;
 - energía: `w_E · deficit[i][t]` por cada `y[i][t]`, con `deficit = Σ max(0, req_i − E(τ))` sobre las franjas que ocupa la tarea;
 - fatiga: `w_F` por cada par de tareas de energía alta que quedan consecutivas;
 - omisión: `w_O · r_i · (1 − o_i)` para tareas opcionales, con `r_i = prioridad`;
-- descanso, **escalonado**: `w_descanso` (0.2) por cada franja de trabajo que pase de 2 h seguidas y, además, `w_descanso_fuerte` (1.0) por cada una que pase de 3 h. Los eventos fijos cuentan como trabajo; "comida" y "descanso" cuentan como pausa.
+- descanso, **escalonado**: `w_descanso` (0.2) por cada franja de trabajo que pase de 2 h seguidas y, además, `w_descanso_fuerte` (1.0) por cada una que pase de 3 h. Los eventos fijos cuentan como trabajo; "comida" y "descanso" cuentan como pausa. Con el tope, el tramo que decide es el de 2 a 3 h; el fuerte solo actúa si el tope se quita o se sube.
 - margen ante el plazo: `w_margen` (3.0) por la fracción de la duración pesimista que queda después del plazo, `min(1, max(0, s_i + P90_i − plazo_i) / P90_i)`. `P90_i` es el percentil 90 de la log-normal del riesgo, así que se penaliza cuando `fin + colchón > plazo`, con `colchón = P90 − duración`. Vale para plazos blandos y duros. Omitir una tarea que vence dentro del día también lo paga.
 
 **Calibración de pesos (decisión tomada tras la fase 2):**
 
 - Cada término blando se **normaliza a [0, 1] por tarea** antes de aplicar su peso, para que los pesos sean comparables.
 - **Roles de cada término:**
-  - La **prioridad** decide sobre todo **qué entra** al día (término de omisión) y solo empuja suavemente a empezar antes.
+  - La **prioridad** decide **qué entra** al día, de forma estricta (primera etapa), y además empuja suavemente a empezar antes. `w_omitir` sigue en el costo, que usa la replanificación.
   - El **plazo** garantiza que la tarea termine a tiempo.
   - Dentro de la ventana factible, la **energía** decide **a qué hora** va cada tarea.
-- Por eso, en el término de colocación, `w_energia >= w_prioridad`, y la importancia domina en la omisión (`w_omitir` alto). Así se mantiene "importancia antes que urgencia" sin anular el efecto de la energía.
+- Por eso, en el término de colocación, `w_energia >= w_prioridad`; la importancia ya está asegurada por la primera etapa. Así se mantiene "importancia antes que urgencia" sin anular el efecto de la energía.
 - **Test de calibración obligatorio:** una tarea de energía alta con plazo hoy no debe quedar en la franja de menor energía si existe otra franja de más energía, libre, que le deje margen antes de su plazo. La regla es entre energía y **prioridad/urgencia**, así que se prueba sin el término de descanso.
 - **El margen puede pesar más que la energía:** con un plazo cercano, la tarea se adelanta aunque caiga en una hora de poca energía. Lo fija un test.
-- **El descanso fuerte puede pesar más que la energía** (decisión de la fase 3): antes que juntar más de 3 h seguidas se acepta una hora de menos energía. Lo fija un test.
+- **El descanso fuerte puede pesar más que la energía** (decisión de la fase 3): antes que juntar más de 3 h seguidas se acepta una hora de menos energía. Lo fija un test, sin el tope (que desde la fase 5 lo prohíbe).
 - Pesos de descanso elegidos midiendo los días de ejemplo: con 0.1 y 0.5 quedaban tramos de 3 h en el día con holgura; con 0.2 y 1.0 no pasa de 2 h.
 
-**Parámetros:** `max_time_in_seconds = 1.0` y `num_workers` según los núcleos disponibles. Si no hay solución factible, devolver un `Plan` vacío con el motivo. Si se corta por tiempo, devolver la mejor solución encontrada e indicar su estado (`OPTIMAL` o `FEASIBLE`).
+**Parámetros:** `max_time_in_seconds = 1.0` y `num_workers` según los núcleos disponibles. `Configuracion.reproducible` activa `interleave_search` para obtener siempre el mismo plan (más lento; lo usa la ablación). Con días difíciles de 20 tareas y el límite de 1 s, en 11 de 30 no se prueba el óptimo (nunca se perdió prioridad; sobrecosto medio 0.9 %) y el tiempo total llega a 1.6 s. Si no hay solución factible, devolver un `Plan` vacío con el motivo. Si se corta por tiempo, devolver la mejor solución encontrada e indicar su estado (`OPTIMAL` o `FEASIBLE`).
 
 ## Riesgo (Monte Carlo)
 
@@ -209,7 +238,7 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
 - `estructuras/heap.py`: min-heap propio (insertar, extraer mínimo, `heapify`) con su análisis O(log n). Lo usa el EDF.
 - `estructuras/arbol_intervalos.py`: árbol de intervalos para consultar huecos libres entre eventos fijos.
 - `algoritmos_curso/backtracking.py`: asigna tareas una por una a sus inicios posibles (los dominios ya podados de `validacion.py`) y retrocede ante un solapamiento o una dependencia rota. Mismo esquema que N-reinas o Sudoku. Devuelve el plan de menor costo y cuenta los nodos explorados.
-- `algoritmos_curso/branch_and_bound.py`: el mismo backtracking, pero poda una rama cuando su costo parcial más una cota inferior del resto ya supera la mejor solución encontrada. Orden de exploración: primero las tareas con menos inicios posibles (heurística MRV).
+- `algoritmos_curso/branch_and_bound.py`: el mismo backtracking, pero poda una rama cuando las cotas de prioridad omitida (con mochila fraccionaria sobre las franjas libres) y de costo ya no pueden mejorar la mejor solución encontrada. Orden de exploración: primero las tareas con menos inicios posibles (heurística MRV).
 - `algoritmos_curso/las_vegas.py`: backtracking con orden aleatorio de tareas e inicios, y reinicios cuando supera un límite de nodos. La respuesta siempre es válida; lo aleatorio es el tiempo. Semilla configurable.
 - `algoritmos_curso/flujo_maximo.py`: Edmonds-Karp (Ford-Fulkerson con BFS). Grafo fuente → tareas (capacidad = duración) → franjas libres permitidas (capacidad 1) → sumidero (capacidad 1). Si el flujo máximo es menor que la suma de duraciones de las obligatorias, el día es infactible. Es un chequeo rápido previo al solver: es una relajación, porque no exige franjas contiguas.
 - `algoritmos_curso/mochila.py`: mochila 0/1 con programación dinámica para elegir qué tareas opcionales incluir: capacidad = franjas libres, peso = duración, valor = prioridad. Reconstruye la selección.
@@ -245,6 +274,14 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
   - gráfico de tiempo vs. número de tareas para mostrar el crecimiento exponencial del backtracking frente a CP-SAT;
   - ablación con y sin término de energía, y con y sin corrección de duraciones.
 - **Aceptación**: resultados guardados en CSV y gráficos en `experimentos/resultados/`.
+- **Estado**: código y tests listos; falta la corrida completa y el resumen de hallazgos.
+- **Decisiones**:
+  - con el tope, el generador no crea tareas de más de 3 h;
+  - el generador solo acepta instancias factibles con las duraciones estimadas y con las corregidas, para que las variantes de la ablación comparen los mismos días; las rechazadas sirven para medir el flujo máximo;
+  - la probabilidad de la ablación se simula con los factores **reales** de la instancia, no con los aprendidos, sobre las tareas que vencen hoy;
+  - la ablación usa CP-SAT reproducible con 8 trabajadores: con un núcleo muchas veces no prueba el óptimo;
+  - `crecimiento` y `ablacion` guardan el avance tras cada instancia y lo retoman; `--reiniciar` lo descarta, y si el código cambió se niegan a mezclar resultados;
+  - `experimentos/__init__.py` limita OpenBLAS a un hilo, que reservaba cerca de 1 GB.
 
 ### Fase 6 — Interfaz
 - `app.py` en Streamlit:
@@ -260,7 +297,10 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
 pip install -r requirements.txt
 pytest                        # todos los tests
 pytest tests/test_solver_cpsat.py -v
-python -m experimentos.comparacion
+python -m experimentos.comparacion   # --rapido para una prueba corta
+python -m experimentos.crecimiento   # --reiniciar descarta el avance guardado
+python -m experimentos.ablacion
+python -m experimentos.graficos
 streamlit run app.py
 ```
 

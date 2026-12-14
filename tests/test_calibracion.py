@@ -26,7 +26,8 @@ def test_pesada_de_hoy_evita_el_hueco_de_menor_energia(hueco_bajo: int, hueco_al
     Sin el término de descanso: el día es casi todo clase y ahí el descanso
     pesaría más que la energía (ver el test siguiente).
     """
-    conf = Configuracion(w_descanso=0, w_descanso_fuerte=0)
+    # Tampoco se exige el tope: cada hueco está pegado a clases.
+    conf = Configuracion(w_descanso=0, w_descanso_fuerte=0, max_franjas_seguidas=None)
     assert _energia_media(conf, hueco_alto, 3) > _energia_media(conf, hueco_bajo, 3)
     eventos = _dia_con_dos_huecos(*sorted((hueco_bajo, hueco_alto)))
     informe = tarea("informe", 3, prioridad=5, energia="alta", plazo=32, plazo_duro=True)
@@ -40,7 +41,8 @@ def test_el_descanso_fuerte_pesa_mas_que_la_energia() -> None:
     Trabajar en el hueco de las 12:00 quitaría la única pausa de la mañana.
     """
     informe = tarea("informe", 3, prioridad=5, energia="alta", plazo=32, plazo_duro=True)
-    plan = resolver_cpsat([informe], _dia_con_dos_huecos(0, 12), Configuracion())
+    conf = Configuracion(max_franjas_seguidas=None)
+    plan = resolver_cpsat([informe], _dia_con_dos_huecos(0, 12), conf)
     assert inicios_de(plan) == {"informe": 0}
 
 
@@ -67,7 +69,9 @@ def test_una_tarea_vencida_no_se_omite() -> None:
 
 def test_en_el_dia_de_ejemplo_el_informe_sale_del_valle() -> None:
     dia = cargar_dia("datos/ejemplos/dia_universitario.json")
-    plan = resolver_cpsat(dia.tareas, dia.eventos, dia.configuracion)
+    # Con el tope hay un empate exacto entre ponerlo a las 06:00 o a las 12:00.
+    conf = dia.configuracion.model_copy(update={"max_franjas_seguidas": None})
+    plan = resolver_cpsat(dia.tareas, dia.eventos, conf)
     assert _energia_media(dia.configuracion, inicios_de(plan)["informe-bd"], 3) > 0.6
 
 

@@ -23,6 +23,21 @@ pytest
 python -c "from planificador.modelos import cargar_dia; from planificador.solver_cpsat import resolver_cpsat; d = cargar_dia('datos/ejemplos/dia_universitario.json'); print(resolver_cpsat(d.tareas, d.eventos, d.configuracion).model_dump_json(indent=2))"
 ```
 
+## Experimentos
+
+Se ejecutan en este orden; los gráficos necesitan los CSV de los tres primeros.
+
+```powershell
+python -m experimentos.comparacion
+python -m experimentos.crecimiento
+python -m experimentos.ablacion
+python -m experimentos.graficos
+```
+
+Los resultados quedan en `experimentos/resultados/`. `crecimiento` y `ablacion`
+se pueden interrumpir y retomar con el mismo comando. Con `--rapido` hay una
+prueba corta que no toca los resultados reales.
+
 ## Estado
 
 - [x] Fase 1: modelos, conversión de tiempo y validación

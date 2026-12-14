@@ -6,7 +6,7 @@ from planificador.algoritmos_curso.backtracking import resolver_backtracking
 from planificador.algoritmos_curso.branch_and_bound import resolver_branch_and_bound
 from planificador.algoritmos_curso.las_vegas import resolver_las_vegas
 from planificador.modelos import Configuracion
-from planificador.objetivo import costo_plan
+from planificador.objetivo import costo_plan, prioridad_omitida
 from planificador.solver_cpsat import resolver_cpsat
 from utilidades import errores_del_plan, inicios_de, instancia_aleatoria, tarea
 
@@ -24,6 +24,7 @@ def _configuracion(num_franjas: int, semilla: int) -> Configuracion:
         w_descanso=[0.1, 1.5][semilla % 2],
         w_descanso_fuerte=[1.0, 2.5, 0.0][semilla % 3],
         w_fatiga=[0.3, 2.0][semilla // 2 % 2],
+        max_franjas_seguidas=[6, 3, 4, None, 2][semilla % 5],
     )
 
 
@@ -44,7 +45,10 @@ def _comprobar_contra_cpsat(semilla: int, num_tareas: int, num_franjas: int) -> 
         assert plan.costo == referencia.costo, resolver.__name__
         if plan.estado == "OPTIMAL":
             inicios = inicios_de(plan)
-            assert errores_del_plan(inicios, tareas, eventos, num_franjas) == []
+            assert prioridad_omitida(tareas, inicios) == prioridad_omitida(
+                tareas, inicios_de(referencia)
+            ), resolver.__name__
+            assert errores_del_plan(inicios, tareas, eventos, num_franjas, conf) == []
             assert plan.costo == costo_plan(tareas, eventos, inicios, conf)
 
 

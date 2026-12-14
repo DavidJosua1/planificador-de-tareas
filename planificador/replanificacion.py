@@ -24,6 +24,12 @@ from planificador.modelos import Configuracion, EventoFijo, Plan, Tarea
 from planificador.objetivo import construir_plan
 from planificador.solver_cpsat import ModeloCPSAT, ejecutar
 from planificador.tiempo import franja_a_hora
+from planificador.tope import (
+    es_descanso,
+    franjas_de_eventos,
+    rompe_el_tope,
+    texto_tope,
+)
 from planificador.validacion import ResultadoValidacion, analizar, obligatorias_efectivas
 
 
@@ -72,6 +78,27 @@ def _validar_pendientes(
             for s in validacion.dominios[t.id]
             if s >= minimo and ocupadas.isdisjoint(range(s, s + t.duracion))
         ]
+
+    # Lo nuevo tampoco puede alargar una racha de clases y tareas empezadas.
+    hechas = franjas_de_eventos(eventos, configuracion) | {
+        f
+        for i, s in fijas.items()
+        if not es_descanso(por_id[i], configuracion)
+        for f in range(s, s + por_id[i].duracion)
+    }
+    for t in pendientes:
+        antes = validacion.dominios[t.id]
+        if es_descanso(t, configuracion) or not antes:
+            continue
+        validacion.dominios[t.id] = [
+            s
+            for s in antes
+            if not rompe_el_tope(set(range(s, s + t.duracion)), hechas, configuracion)
+        ]
+        if not validacion.dominios[t.id]:
+            validacion.sin_hueco[t.id] = (
+                f"desde las {hora} cualquier hueco pasa el tope de {texto_tope(configuracion)}"
+            )
 
     # Tras recortar, cada sucesora vuelve a esperar a lo que aún puede hacerse.
     motivo = (
@@ -149,6 +176,10 @@ def replanificar(
     estado, inicios = ejecutar(modelo, configuracion)
     if estado not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return Plan(estado="UNKNOWN", motivo="No se encontró un plan dentro del tiempo límite")
+    # Para explicar las omitidas: los mismos dominios, sin exigir el tope.
+    sin_tope = configuracion.model_copy(update={"max_franjas_seguidas": None})
+    libres = _validar_pendientes(pendientes, eventos, sin_tope, fijas, por_id, ahora).dominios
+    libres |= {i: [s] for i, s in fijas.items()}
     plan = construir_plan(
         actuales,
         eventos,
@@ -156,6 +187,7 @@ def replanificar(
         validacion.sin_hueco,
         configuracion,
         estado="OPTIMAL" if estado == cp_model.OPTIMAL else "FEASIBLE",
+        dominios_sin_tope=libres,
     )
     exigidas = obligatorias_efectivas(
         [t.model_copy(update={"depende_de": [d for d in t.depende_de if d not in fijas]})

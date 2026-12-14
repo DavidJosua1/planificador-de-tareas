@@ -7,7 +7,7 @@ import pytest
 from ortools.sat.python import cp_model
 
 from planificador.modelos import Configuracion, ParametrosEnergia, cargar_dia
-from planificador.objetivo import costo_plan
+from planificador.objetivo import clave_plan
 from planificador.solver_cpsat import resolver_cpsat
 from utilidades import (
     errores_del_plan,
@@ -28,22 +28,32 @@ def test_dia_de_ejemplo_es_factible() -> None:
     assert plan.estado in ("OPTIMAL", "FEASIBLE")
     n = dia.configuracion.num_franjas
     assert errores_del_plan(inicios_de(plan), dia.tareas, dia.eventos, n) == []
+    # El día está lleno: con la pausa obligatoria, la lectura ya no entra.
+    assert list(plan.omitidas) == ["lectura"]
+    assert "tope de 3 h" in plan.omitidas["lectura"]
+
+
+def test_dia_con_holgura_respeta_el_tope_sin_omitir_nada() -> None:
+    dia = cargar_dia("datos/ejemplos/dia_con_holgura.json")
+    plan = resolver_cpsat(dia.tareas, dia.eventos, dia.configuracion)
     assert plan.omitidas == {}
 
 
 @pytest.mark.parametrize("semilla", range(60))
 def test_coincide_con_la_fuerza_bruta(semilla: int) -> None:
-    """Sin solapes, plazos duros cumplidos y costo igual al mínimo posible."""
+    """Sin solapes, plazos duros cumplidos y el mejor plan posible."""
     tareas, eventos = instancia_aleatoria(semilla)
     plan = resolver_cpsat(tareas, eventos, DIA)
-    costos = [costo_plan(tareas, eventos, p, DIA) for p in planes_validos(tareas, eventos, 10)]
-    if not costos:
+    validos = planes_validos(tareas, eventos, 10, DIA)
+    claves = [clave_plan(tareas, eventos, p, DIA) for p in validos]
+    if not claves:
         assert plan.estado == "INFEASIBLE"
         assert plan.asignaciones == [] and plan.motivo
         return
     assert plan.estado == "OPTIMAL"
     assert errores_del_plan(inicios_de(plan), tareas, eventos, 10) == []
-    assert plan.costo == min(costos)
+    assert clave_plan(tareas, eventos, inicios_de(plan), DIA) == min(claves)
+    assert plan.costo == min(claves)[1]
 
 
 def test_obligatorias_que_no_caben_juntas() -> None:
@@ -71,7 +81,7 @@ def test_explica_las_omitidas() -> None:
         tarea("sucesora", 1, depende_de=["chica"]),
         tarea("imposible", 11),
     ]
-    plan = resolver_cpsat(tareas, [], DIA)
+    plan = resolver_cpsat(tareas, [], DIA.model_copy(update={"max_franjas_seguidas": None}))
     assert set(plan.omitidas) == {"chica", "sucesora", "imposible"}
     assert "no cupo" in plan.omitidas["chica"]
     assert "depende de 'chica'" in plan.omitidas["sucesora"]
@@ -127,7 +137,9 @@ def test_veinte_tareas_en_menos_de_un_segundo() -> None:
     transcurrido = time.perf_counter() - inicio
     assert transcurrido < 1.0
     assert plan.estado == "OPTIMAL"
-    assert len(plan.asignaciones) == 20
+    # Con las pausas obligatorias solo entran 19 entre las clases.
+    assert len(plan.asignaciones) == 19
+    assert "tope" in next(iter(plan.omitidas.values()))
     assert errores_del_plan(inicios_de(plan), tareas, eventos, 32) == []
 
 
@@ -146,19 +158,48 @@ def test_el_descanso_coincide_con_la_fuerza_bruta(semilla: int, minimo_descanso:
         }
     )
     plan = resolver_cpsat(tareas, eventos, conf)
-    costos = [costo_plan(tareas, eventos, p, conf) for p in planes_validos(tareas, eventos, 10)]
-    if not costos:
+    validos = planes_validos(tareas, eventos, 10, conf)
+    claves = [clave_plan(tareas, eventos, p, conf) for p in validos]
+    if not claves:
         assert plan.estado == "INFEASIBLE"
         return
     assert plan.estado == "OPTIMAL"
-    assert plan.costo == min(costos)
+    assert clave_plan(tareas, eventos, inicios_de(plan), conf) == min(claves)
 
 
 def test_descansar_nunca_justifica_omitir_una_tarea() -> None:
     """Día lleno: 4 h de clase seguidas y opcionales de prioridad 1."""
     tareas = [tarea(f"t{i}", 2, prioridad=1) for i in range(4)]
-    plan = resolver_cpsat(tareas, [evento("clase", 0, 8)], Configuracion(num_franjas=16))
+    conf = Configuracion(num_franjas=16, max_franjas_seguidas=None)
+    plan = resolver_cpsat(tareas, [evento("clase", 0, 8)], conf)
     assert plan.omitidas == {}
+
+
+@pytest.mark.parametrize("w_descanso_fuerte", [1.0, 100.0])
+def test_ningun_termino_blando_deja_fuera_lo_que_cabe(w_descanso_fuerte: float) -> None:
+    """Con un solo objetivo, el descanso llegaba a costar más que omitir."""
+    conf = Configuracion(
+        num_franjas=16,
+        w_descanso_fuerte=w_descanso_fuerte,
+        w_omitir=0,
+        max_franjas_seguidas=None,
+    )
+    tareas = [tarea(f"t{i}", 2, prioridad=1) for i in range(4)]
+    plan = resolver_cpsat(tareas, [evento("clase", 0, 8)], conf)
+    assert plan.estado == "OPTIMAL"
+    assert plan.omitidas == {}
+
+
+def test_incluye_mas_prioridad_aunque_cueste_mas() -> None:
+    """Dos de prioridad 2 valen más que una de 3, aunque queden dos pesadas seguidas."""
+    conf = Configuracion(num_franjas=8, w_fatiga=100.0, max_franjas_seguidas=None)
+    tareas = [
+        tarea("sola", 8, prioridad=3),
+        tarea("a", 4, prioridad=2, energia="alta"),
+        tarea("b", 4, prioridad=2, energia="alta"),
+    ]
+    plan = resolver_cpsat(tareas, [], conf)
+    assert set(plan.omitidas) == {"sola"}
 
 
 @pytest.mark.parametrize("minimo_descanso", [1, 2])

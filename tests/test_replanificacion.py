@@ -50,7 +50,7 @@ def test_no_mueve_por_una_mejora_de_costo() -> None:
 
 
 def test_prefiere_mover_antes_que_perder_una_tarea() -> None:
-    conf = Configuracion(num_franjas=8)
+    conf = Configuracion(num_franjas=8, max_franjas_seguidas=None)
     tareas = [tarea("a", 2), tarea("b", 2), tarea("c", 2, prioridad=1)]
     anterior = _plan(tareas, {"a": 0, "b": 2, "c": 6})
     nuevo = replanificar(anterior, tareas, [], 2, conf, duraciones={"a": 4})
@@ -72,7 +72,8 @@ def test_lo_empezado_queda_aunque_choque_con_una_clase() -> None:
     nuevo = replanificar(anterior, tareas, [evento("clase", 4, 8)], 3, DIA, duraciones={"a": 4})
     assert nuevo.estado == "OPTIMAL"
     asignada = {a.id_tarea: (a.inicio, a.fin) for a in nuevo.asignaciones}
-    assert asignada == {"a": (2, 6), "b": (8, 10)}
+    # "b" ya no puede pegarse a la racha de la tarea en curso y la clase (06-10).
+    assert asignada == {"a": (2, 6), "b": (9, 11)}
 
 
 def test_la_dependencia_espera_a_la_tarea_alargada() -> None:
@@ -92,7 +93,7 @@ def test_una_tarea_nueva_entra_sin_mover_las_demas() -> None:
 
 
 def test_si_las_obligatorias_no_caben_planifica_el_resto_y_avisa() -> None:
-    conf = Configuracion(num_franjas=8)
+    conf = Configuracion(num_franjas=8, max_franjas_seguidas=None)
     tareas = [
         tarea("a", 2, obligatoria=True),
         tarea("b", 2, obligatoria=True, prioridad=2),
