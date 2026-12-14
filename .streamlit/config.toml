@@ -1,5 +1,7 @@
 [server]
 showEmailPrompt = false
+# Solo se abre desde este equipo, no desde otros de la red.
+address = "127.0.0.1"
 
 [browser]
 gatherUsageStats = false
