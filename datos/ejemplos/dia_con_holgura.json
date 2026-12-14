@@ -1,0 +1,24 @@
+{
+  "fecha": "2026-12-15",
+  "eventos": [
+    {"id": "se", "nombre": "Clase de Ingeniería de Software", "inicio": "11:30", "fin": "13:00"},
+    {"id": "so", "nombre": "Clase de Sistemas Operativos", "inicio": "15:00", "fin": "16:30"}
+  ],
+  "tareas": [
+    {"id": "estudiar-ada", "nombre": "Estudiar ADA", "duracion": 4, "prioridad": 5,
+     "plazo": "2026-12-18T23:59", "energia": "alta", "categoria": "estudio", "obligatoria": true},
+    {"id": "programar", "nombre": "Programar el proyecto", "duracion": 3, "prioridad": 4,
+     "plazo": "2026-12-17T23:59", "energia": "alta", "categoria": "estudio", "obligatoria": true},
+    {"id": "lectura", "nombre": "Lectura de Redes", "duracion": 2, "prioridad": 3,
+     "energia": "media", "categoria": "estudio"},
+    {"id": "almuerzo", "nombre": "Almuerzo", "duracion": 2, "prioridad": 4, "energia": "baja",
+     "categoria": "comida", "obligatoria": true, "ventanas": [[12, 17]]},
+    {"id": "correos", "nombre": "Responder correos", "duracion": 1, "prioridad": 3,
+     "plazo": "2026-12-15T22:00", "energia": "baja", "categoria": "tramite"},
+    {"id": "tramite", "nombre": "Pago en el banco", "duracion": 1, "prioridad": 3,
+     "plazo": "2026-12-16T12:00", "energia": "baja", "categoria": "tramite",
+     "ventanas": [[6, 22]]},
+    {"id": "ordenar", "nombre": "Ordenar apuntes", "duracion": 1, "prioridad": 2,
+     "energia": "baja", "categoria": "personal"}
+  ]
+}

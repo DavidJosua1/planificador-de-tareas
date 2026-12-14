@@ -93,13 +93,13 @@ def franjas_de_trabajo(
     return {f for a, b in ocupadas for f in range(a, min(b, configuracion.num_franjas))}
 
 
-def contar_franjas_sin_descanso(trabajo: set[int], configuracion: Configuracion) -> int:
-    """Franjas de trabajo que exceden `max_franjas_sin_descanso`.
+def longitudes_de_racha(trabajo: set[int], configuracion: Configuracion) -> list[int]:
+    """Largo de la racha en cada franja de trabajo, en orden.
 
     Solo un hueco de al menos `franjas_descanso` franjas corta la racha. Un
     hueco más corto no es un descanso y cuenta como parte de la racha.
     """
-    exceso = 0
+    rachas: list[int] = []
     racha = 0  # franjas transcurridas desde el último descanso
     anterior: int | None = None
     for franja in sorted(trabajo):
@@ -109,9 +109,15 @@ def contar_franjas_sin_descanso(trabajo: set[int], configuracion: Configuracion)
         else:
             racha += hueco
         racha += 1
-        exceso += racha > configuracion.max_franjas_sin_descanso
+        rachas.append(racha)
         anterior = franja
-    return exceso
+    return rachas
+
+
+def contar_franjas_sin_descanso(trabajo: set[int], configuracion: Configuracion) -> int:
+    """Franjas de trabajo que exceden `max_franjas_sin_descanso`."""
+    maximo = configuracion.max_franjas_sin_descanso
+    return sum(r > maximo for r in longitudes_de_racha(trabajo, configuracion))
 
 
 def costo_plan(
