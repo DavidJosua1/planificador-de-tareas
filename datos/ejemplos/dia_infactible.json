@@ -1,0 +1,17 @@
+{
+  "fecha": "2026-12-16",
+  "configuracion": {"num_franjas": 16},
+  "eventos": [
+    {"id": "clase", "nombre": "Clase de Cálculo", "inicio": "08:00", "fin": "09:00"}
+  ],
+  "tareas": [
+    {"id": "informe", "nombre": "Informe de laboratorio", "duracion": 4, "prioridad": 5,
+     "plazo": "2026-12-16T12:00", "plazo_duro": true, "energia": "alta", "obligatoria": true},
+    {"id": "practica", "nombre": "Práctica de Cálculo", "duracion": 4, "prioridad": 4,
+     "plazo": "2026-12-16T12:00", "plazo_duro": true, "energia": "alta", "obligatoria": true},
+    {"id": "exposicion", "nombre": "Preparar la exposición", "duracion": 4, "prioridad": 4,
+     "plazo": "2026-12-16T12:00", "plazo_duro": true, "energia": "media", "obligatoria": true},
+    {"id": "correos", "nombre": "Responder correos", "duracion": 1, "prioridad": 2,
+     "energia": "baja"}
+  ]
+}

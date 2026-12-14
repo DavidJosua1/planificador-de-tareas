@@ -168,6 +168,14 @@ def _inicios_propios(
     """Inicios posibles sin mirar dependencias, y el motivo si no queda ninguno."""
     d = tarea.duracion
     num_franjas = configuracion.num_franjas
+    maximo = configuracion.max_franjas_seguidas
+    # Primero el tope: no cabe en ningún día, así que es lo que hay que decir.
+    if maximo is not None and d > maximo and not es_descanso(tarea, configuracion):
+        horas = f"{maximo / 2:g} h"
+        return [], (
+            f"dura más que el tope de {texto_tope(configuracion)}; "
+            f"divídela en bloques de máximo {horas}"
+        )
     inicios = list(range(num_franjas - d + 1))
     if not inicios:
         return [], f"dura {d} franjas y el día solo tiene {num_franjas}"
@@ -181,15 +189,12 @@ def _inicios_propios(
     if not inicios:
         return [], "no hay un hueco libre suficiente entre los eventos fijos"
 
-    maximo = configuracion.max_franjas_seguidas
     if maximo is not None and not es_descanso(tarea, configuracion):
         clases = franjas_de_eventos(eventos, configuracion)
         inicios = [
             s for s in inicios if not rompe_el_tope(set(range(s, s + d)), clases, configuracion)
         ]
         if not inicios:
-            if d > maximo:
-                return [], f"dura más que el tope de {texto_tope(configuracion)}"
             return [], f"junto a las clases superaría el tope de {texto_tope(configuracion)}"
 
     if tarea.plazo_duro and tarea.plazo is not None:

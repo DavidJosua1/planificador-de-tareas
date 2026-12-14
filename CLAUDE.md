@@ -68,6 +68,7 @@ planificador/
 ├── requirements.txt
 ├── planificador/
 │   ├── __init__.py
+│   ├── __main__.py             # comando: planifica un día desde un JSON
 │   ├── modelos.py              # Tarea, EventoFijo, Configuracion, Plan (pydantic)
 │   ├── tiempo.py               # conversión hora <-> franja
 │   ├── validacion.py           # DFS de ciclos, orden topológico, ruta crítica, poda de dominios
@@ -98,8 +99,10 @@ planificador/
 │   ├── comparacion.py          # solvers, flujo máximo y mochila
 │   ├── crecimiento.py          # tiempo vs. número de tareas
 │   ├── ablacion.py             # energía × corrección × margen
+│   ├── diagnostico_correccion.py  # qué gana y pierde el plan al corregir duraciones
 │   ├── graficos.py
-│   └── resultados/             # CSV, gráficos y resumen de hallazgos
+│   └── resultados/             # CSV, gráficos, RESUMEN.md, entorno.json y tests.txt
+├── EVIDENCIA.md                # comandos, temas del curso y guion de demostración
 └── app.py                      # interfaz Streamlit (fase 6)
 ```
 
@@ -157,7 +160,7 @@ planificador/
 - Vale en CP-SAT, EDF, backtracking, branch and bound y Las Vegas, y `metricas.py` lo cuenta como restricción dura. Como añadir trabajo nunca acorta una racha, también poda los dominios en `validacion.py`.
 - En CP-SAT, con pausa de una franja: en toda ventana de 7 franjas que no sea solo clases, a lo más 6 activas.
 - **Motivo de las omitidas:** se culpa al tope solo si se demuestra (hay un hueco que solo el tope prohíbe o, con el plan óptimo, existe sin tope uno de más prioridad que la incluye). CP-SAT lo comprueba con una resolución más sin tope.
-- **Límite conocido:** una tarea de más de 3 h (también una cuya duración corregida las pase) no se puede programar; hay que partirla a mano.
+- **Límite conocido:** una tarea de más de 3 h (también una cuya duración corregida las pase) no se puede programar; hay que partirla a mano. Su motivo lo dice: "divídela en bloques de máximo 3 h".
 
 **Chequeo previo:** antes de construir el modelo, `resolver_cpsat` llama a `flujo_maximo.py`. Si las obligatorias no caben, devuelve un `Plan` infactible sin ejecutar CP-SAT y lo explica con el **corte mínimo**: qué tareas compiten, cuántas franjas necesitan, cuántas tienen permitidas y cuántas faltan. Es una relajación; si no detecta nada, decide CP-SAT.
 
@@ -267,14 +270,15 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
   - replanificar tiene un orden estricto: no perder obligatorias, no perder las demás, mover las menos posibles y, por último, el costo. Lo ya empezado es un hecho aunque pise una clase;
   - **al replanificar**, si una obligatoria ya no cabe no se devuelve un plan vacío: se planifica el resto y `Plan.avisos` dice cuál quedó fuera y por qué. Es la excepción a `o_i = 1`; al armar el día desde cero se mantiene el `Plan` infactible.
 
-### Fase 5 — Experimentos
+### Fase 5 — Experimentos ✅ (completada)
 - `generador_instancias.py`: instancias con semilla fija (5, 10, 15 y 20 tareas; 20–30 por tamaño).
 - `experimentos/`:
   - comparación de solvers: CP-SAT, EDF, backtracking, branch and bound y Las Vegas (calidad, tiempo y nodos explorados), con prueba de Wilcoxon;
   - gráfico de tiempo vs. número de tareas para mostrar el crecimiento exponencial del backtracking frente a CP-SAT;
   - ablación con y sin término de energía, y con y sin corrección de duraciones.
 - **Aceptación**: resultados guardados en CSV y gráficos en `experimentos/resultados/`.
-- **Estado**: código y tests listos; falta la corrida completa y el resumen de hallazgos.
+- **Estado**: corrida completa hecha sobre el commit `423f57d`. Hallazgos en `experimentos/resultados/RESUMEN.md`.
+- **Hallazgos que contradicen la propuesta de valor** (detalle en el resumen): la corrección de duraciones baja la probabilidad media de cumplir los plazos de hoy, porque hace omitir más tareas, y anula lo que gana el margen (a cambio, lo programado se cumple el 85 % frente al 74 %); la energía mejora el ajuste solo 4 puntos; con 20 tareas CP-SAT no siempre baja de 1 s.
 - **Decisiones**:
   - con el tope, el generador no crea tareas de más de 3 h;
   - el generador solo acepta instancias factibles con las duraciones estimadas y con las corregidas, para que las variantes de la ablación comparen los mismos días; las rechazadas sirven para medir el flujo máximo;
@@ -297,10 +301,12 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
 pip install -r requirements.txt
 pytest                        # todos los tests
 pytest tests/test_solver_cpsat.py -v
+python -m planificador datos/ejemplos/dia_universitario.json   # --solver para elegir otro
 python -m experimentos.comparacion   # --rapido para una prueba corta
 python -m experimentos.crecimiento   # --reiniciar descarta el avance guardado
 python -m experimentos.ablacion
 python -m experimentos.graficos
+python -m experimentos.diagnostico_correccion   # explica el efecto de la corrección
 streamlit run app.py
 ```
 

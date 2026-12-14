@@ -1,0 +1,46 @@
+{
+  "procesador": "12th Gen Intel(R) Core(TM) i5-12500H",
+  "nucleos_fisicos": 12,
+  "nucleos_logicos": 16,
+  "ram_gib": 7.63,
+  "sistema_operativo": "Microsoft Windows 11 Home 10.0.26300 (64 bits)",
+  "python": "3.14.4",
+  "paquetes": {
+    "ortools": "9.15.6755",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "matplotlib": "3.11.2",
+    "pydantic": "2.14.4",
+    "pytest": "9.2.0"
+  },
+  "fecha_de_la_corrida": "2026-12-13 a 2026-12-14",
+  "commit_de_la_corrida": "423f57d49b811cc05c0b9047d4c9e341d2e8f6e7",
+  "huella_del_codigo_de_la_corrida": "2c0e4fd47e54e390",
+  "duraciones": {
+    "comparacion": {
+      "inicio": "2026-12-13 23:05:18",
+      "fin": "2026-12-13 23:14:27",
+      "duracion_s": 549,
+      "duracion_min": 9.2
+    },
+    "crecimiento": {
+      "inicio": "2026-12-13 23:14:29",
+      "fin": "2026-12-13 23:34:11",
+      "duracion_s": 1181,
+      "duracion_min": 19.7
+    },
+    "ablacion": {
+      "inicio": "2026-12-13 23:34:15",
+      "fin": "2026-12-14 00:12:12",
+      "duracion_s": 2277,
+      "duracion_min": 37.9
+    },
+    "graficos": {
+      "inicio": "2026-12-14 07:25:56",
+      "fin": "2026-12-14 07:26:00",
+      "duracion_s": 4,
+      "duracion_min": 0.1
+    }
+  },
+  "origen_de_las_duraciones": "No se registraron durante la corrida. Se estiman con las fechas de creación y modificación de los archivos de resultados; no incluyen el arranque de Python (unos segundos)."
+}

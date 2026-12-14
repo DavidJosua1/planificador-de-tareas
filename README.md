@@ -17,13 +17,23 @@ pip install -r requirements.txt
 pytest
 ```
 
-## Planificar el día de ejemplo
+## Planificar un día
 
 ```powershell
-python -c "from planificador.modelos import cargar_dia; from planificador.solver_cpsat import resolver_cpsat; d = cargar_dia('datos/ejemplos/dia_universitario.json'); print(resolver_cpsat(d.tareas, d.eventos, d.configuracion).model_dump_json(indent=2))"
+python -m planificador datos/ejemplos/dia_universitario.json
+python -m planificador datos/ejemplos/dia_pequeno.json --solver branch_and_bound
+python -m planificador datos/ejemplos/dia_infactible.json
 ```
 
+Muestra el plan (hora, tarea, energía), la probabilidad de cumplir cada plazo,
+las tareas que quedaron fuera con su motivo y el tiempo del solver. `--solver`
+admite `cpsat` (por defecto), `edf`, `backtracking`, `branch_and_bound` y
+`las_vegas`.
+
 ## Experimentos
+
+Los hallazgos están en `experimentos/resultados/RESUMEN.md`, y todos los comandos,
+con sus tiempos y un guion de demostración, en `EVIDENCIA.md`.
 
 Se ejecutan en este orden; los gráficos necesitan los CSV de los tres primeros.
 
@@ -35,8 +45,9 @@ python -m experimentos.graficos
 ```
 
 Los resultados quedan en `experimentos/resultados/`. `crecimiento` y `ablacion`
-se pueden interrumpir y retomar con el mismo comando. Con `--rapido` hay una
-prueba corta que no toca los resultados reales.
+se pueden interrumpir y retomar con el mismo comando; si el código cambió desde
+el avance guardado, piden `--reiniciar`. Con `--rapido` hay una prueba corta que
+no toca los resultados reales.
 
 ## Estado
 
@@ -45,5 +56,5 @@ prueba corta que no toca los resultados reales.
 - [x] Fase 2B: algoritmos del curso (SIS214)
 - [x] Fase 3: métricas y riesgo
 - [x] Fase 4: aprendizaje y replanificación
-- [ ] Fase 5: experimentos
+- [x] Fase 5: experimentos
 - [ ] Fase 6: interfaz

@@ -140,7 +140,33 @@ def test_si_no_cabe_ni_sin_tope_el_motivo_no_lo_culpa(resolver) -> None:
 
 def test_motivo_de_una_tarea_mas_larga_que_el_tope() -> None:
     plan = resolver_cpsat([tarea("a", 7)], [], DIA)
-    assert plan.omitidas["a"] == "dura más que el tope de 3 h de trabajo seguido"
+    assert plan.omitidas["a"] == (
+        "dura más que el tope de 3 h de trabajo seguido; divídela en bloques de máximo 3 h"
+    )
+
+
+@pytest.mark.parametrize("resolver", SOLVERS)
+def test_todos_los_solvers_piden_dividir_una_tarea_larga(resolver) -> None:
+    plan = resolver([tarea("a", 7), tarea("b", 2)], [], DIA)
+    assert plan.omitidas["a"].endswith("divídela en bloques de máximo 3 h")
+
+
+def test_una_obligatoria_larga_tambien_pide_dividirla() -> None:
+    plan = resolver_cpsat([tarea("a", 8, obligatoria=True)], [], DIA)
+    assert plan.estado == "INFEASIBLE"
+    assert "divídela en bloques de máximo 3 h" in plan.motivo
+
+
+def test_el_consejo_usa_el_tope_configurado() -> None:
+    conf = Configuracion(max_franjas_seguidas=3)
+    plan = resolver_cpsat([tarea("a", 4)], [], conf)
+    assert plan.omitidas["a"].endswith("divídela en bloques de máximo 1.5 h")
+
+
+def test_pide_dividir_aunque_tampoco_haya_hueco_entre_eventos() -> None:
+    conf = Configuracion(num_franjas=10)
+    plan = resolver_cpsat([tarea("a", 8)], [evento("x", 4, 6)], conf)
+    assert "divídela" in plan.omitidas["a"]
 
 
 def test_motivo_cuando_las_clases_no_dejan_sitio() -> None:

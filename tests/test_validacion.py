@@ -95,7 +95,8 @@ def test_obligatoriedad_se_propaga_hacia_atras() -> None:
 
 
 def test_poda_por_duracion_del_dia() -> None:
-    dominios, sin_hueco = podar_dominios([tarea("a", 4), tarea("b", 11)], [], DIA)
+    sin_tope = DIA.model_copy(update={"max_franjas_seguidas": None})
+    dominios, sin_hueco = podar_dominios([tarea("a", 4), tarea("b", 11)], [], sin_tope)
     assert dominios["a"] == list(range(7))
     assert dominios["b"] == []
     assert "solo tiene 10" in sin_hueco["b"]

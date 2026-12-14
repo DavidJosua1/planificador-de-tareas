@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from experimentos import ablacion, comparacion, crecimiento, graficos
+from experimentos import ablacion, comparacion, crecimiento, diagnostico_correccion, graficos
 from experimentos.comun import (
     Avance,
     ajustar_holm,
@@ -19,7 +19,7 @@ def resultados(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Corre todo una vez en modo rápido, en una carpeta temporal."""
     carpeta = tmp_path_factory.mktemp("resultados")
     argumentos = ["--rapido", "--salida", str(carpeta)]
-    for modulo in (comparacion, crecimiento, ablacion, graficos):
+    for modulo in (comparacion, crecimiento, ablacion, graficos, diagnostico_correccion):
         modulo.main(argumentos)
     return carpeta
 
@@ -72,6 +72,20 @@ def test_se_dibujan_todos_los_graficos(resultados: Path) -> None:
     imagenes = list(resultados.glob("*.png"))
     assert len(imagenes) == len(graficos.GRAFICOS)
     assert all(p.stat().st_size > 5_000 for p in imagenes)
+
+
+def test_el_diagnostico_separa_lo_programado_de_lo_cumplido(resultados: Path) -> None:
+    filas = leer_csv(resultados / "diagnostico_correccion.csv")
+    assert {f["correccion"] for f in filas} == {"0", "1"}
+    for f in filas:
+        programadas = int(f["programadas"])
+        assert 0 <= float(f["tareas_esperadas"]) <= programadas
+        if programadas:
+            assert float(f["cumplimiento"]) == pytest.approx(
+                float(f["tareas_esperadas"]) / programadas
+            )
+    resumen = leer_csv(resultados / "diagnostico_correccion_resumen.csv")
+    assert {r["medida"] for r in resumen} <= set(diagnostico_correccion.MEDIDAS)
 
 
 def test_el_avance_se_retoma_y_descarta_la_linea_cortada(tmp_path: Path) -> None:
