@@ -1,0 +1,34 @@
+{
+  "fecha": "2026-12-14",
+  "eventos": [
+    {"id": "ada", "nombre": "Clase de ADA", "inicio": "08:00", "fin": "10:00"},
+    {"id": "bd", "nombre": "Clase de Base de Datos", "inicio": "10:30", "fin": "12:00"},
+    {"id": "redes", "nombre": "Laboratorio de Redes", "inicio": "16:00", "fin": "18:00"}
+  ],
+  "tareas": [
+    {"id": "estudiar-ada", "nombre": "Estudiar ADA", "duracion": 4, "prioridad": 5,
+     "plazo": "2026-12-18T23:59", "energia": "alta", "categoria": "estudio", "obligatoria": true},
+    {"id": "informe-bd", "nombre": "Informe de Base de Datos", "duracion": 3, "prioridad": 5,
+     "plazo": "2026-12-14T22:00", "plazo_duro": true, "energia": "alta", "categoria": "estudio",
+     "obligatoria": true},
+    {"id": "ejercicios-redes", "nombre": "Ejercicios de Redes", "duracion": 2, "prioridad": 4,
+     "plazo": "2026-12-14T16:00", "plazo_duro": true, "energia": "media", "categoria": "estudio",
+     "obligatoria": true},
+    {"id": "subir-informe", "nombre": "Revisar y subir el informe", "duracion": 1, "prioridad": 4,
+     "plazo": "2026-12-14T22:00", "plazo_duro": true, "energia": "baja", "categoria": "tramite",
+     "depende_de": ["informe-bd"], "obligatoria": true},
+    {"id": "almuerzo", "nombre": "Almuerzo", "duracion": 2, "prioridad": 4, "energia": "baja",
+     "categoria": "personal", "obligatoria": true, "ventanas": [[12, 17]]},
+    {"id": "tramite", "nombre": "Trámite de matrícula", "duracion": 1, "prioridad": 3,
+     "plazo": "2026-12-16T12:00", "energia": "baja", "categoria": "tramite",
+     "ventanas": [[6, 22]]},
+    {"id": "ejercicio", "nombre": "Hacer ejercicio", "duracion": 2, "prioridad": 3,
+     "energia": "media", "categoria": "salud", "ventanas": [[0, 4], [24, 32]]},
+    {"id": "lectura", "nombre": "Lectura de Ingeniería de Software", "duracion": 2,
+     "prioridad": 2, "energia": "media", "categoria": "estudio"},
+    {"id": "correos", "nombre": "Responder correos", "duracion": 1, "prioridad": 2,
+     "energia": "baja", "categoria": "tramite"},
+    {"id": "ordenar", "nombre": "Ordenar el cuarto", "duracion": 1, "prioridad": 1,
+     "energia": "baja", "categoria": "personal"}
+  ]
+}

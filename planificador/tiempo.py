@@ -62,3 +62,12 @@ def hora_a_franja(
 def franja_a_hora(franja: int, inicio_dia: time = INICIO_DIA_PREDETERMINADO) -> time:
     """Devuelve la hora del reloj en que empieza la franja."""
     return franja_a_fecha_hora(franja, _FECHA_AUXILIAR, inicio_dia).time()
+
+
+def franja_a_horas_decimales(franja: int, inicio_dia: time = INICIO_DIA_PREDETERMINADO) -> float:
+    """Hora en que empieza la franja, en horas decimales.
+
+    No vuelve a cero a medianoche: la 01:00 del día siguiente es 25.0.
+    """
+    momento = franja_a_fecha_hora(franja, _FECHA_AUXILIAR, inicio_dia)
+    return (momento - datetime.combine(_FECHA_AUXILIAR, time())) / timedelta(hours=1)

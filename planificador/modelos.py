@@ -1,11 +1,17 @@
 """Modelos de datos del planificador. Los tiempos se expresan en franjas."""
 
-from datetime import time
-from typing import Annotated, Literal
+from datetime import date, datetime, time
+from pathlib import Path
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from planificador.tiempo import FRANJAS_POR_DIA, INICIO_DIA_PREDETERMINADO
+from planificador.tiempo import (
+    FRANJAS_POR_DIA,
+    INICIO_DIA_PREDETERMINADO,
+    fecha_hora_a_franja,
+    hora_a_franja,
+)
 
 NivelEnergia = Literal["baja", "media", "alta"]
 EstadoPlan = Literal["OPTIMAL", "FEASIBLE", "INFEASIBLE", "UNKNOWN"]
@@ -106,3 +112,74 @@ class Plan(ModeloBase):
     asignaciones: list[Asignacion] = Field(default_factory=list)
     omitidas: dict[str, str] = Field(default_factory=dict)  # id de tarea -> motivo
     motivo: str | None = None
+    costo: int | None = None  # valor del objetivo, en centésimas
+
+
+def _plazo_a_franja(valor: Any, fecha: date, inicio_dia: time) -> Any:
+    """Convierte un plazo ISO en franja. Un plazo ya vencido queda en 0."""
+    if not isinstance(valor, str):
+        return valor
+    if "T" not in valor:
+        raise ValueError(f"el plazo '{valor}' debe incluir fecha y hora (AAAA-MM-DDTHH:MM)")
+    momento = datetime.fromisoformat(valor)
+    if momento.tzinfo is not None:
+        raise ValueError(f"el plazo '{valor}' no debe incluir zona horaria")
+    return max(0, fecha_hora_a_franja(momento, fecha, inicio_dia))
+
+
+def _hora_de_evento(valor: Any, inicio_dia: time, es_fin: bool) -> Any:
+    """Convierte una hora "HH:MM" de un evento en franja."""
+    if not isinstance(valor, str):
+        return valor
+    redondeo = "arriba" if es_fin else "abajo"
+    return hora_a_franja(time.fromisoformat(valor), inicio_dia, redondeo)
+
+
+class Dia(ModeloBase):
+    """Entrada completa de un día.
+
+    En JSON, los plazos se escriben como fecha y hora ISO, y las horas de los
+    eventos como "HH:MM" o como número de franja.
+    """
+
+    fecha: date
+    tareas: list[Tarea] = Field(default_factory=list)
+    eventos: list[EventoFijo] = Field(default_factory=list)
+    configuracion: Configuracion = Field(default_factory=Configuracion)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _convertir_horas(cls, datos: Any) -> Any:
+        if not isinstance(datos, dict) or "fecha" not in datos:
+            return datos
+        fecha = datos["fecha"]
+        if isinstance(fecha, str):
+            fecha = date.fromisoformat(fecha)
+        inicio = Configuracion.model_validate(datos.get("configuracion", {})).inicio_dia
+
+        datos = dict(datos)
+        datos["tareas"] = [
+            {**t, "plazo": _plazo_a_franja(t.get("plazo"), fecha, inicio)}
+            if isinstance(t, dict)
+            else t
+            for t in datos.get("tareas", [])
+        ]
+        datos["eventos"] = [
+            {
+                **e,
+                **{
+                    campo: _hora_de_evento(e[campo], inicio, es_fin=campo == "fin")
+                    for campo in ("inicio", "fin")
+                    if campo in e
+                },
+            }
+            if isinstance(e, dict)
+            else e
+            for e in datos.get("eventos", [])
+        ]
+        return datos
+
+
+def cargar_dia(ruta: str | Path) -> Dia:
+    """Lee y valida un día desde un archivo JSON."""
+    return Dia.model_validate_json(Path(ruta).read_text(encoding="utf-8"))

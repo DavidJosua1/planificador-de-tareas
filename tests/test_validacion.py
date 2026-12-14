@@ -1,11 +1,10 @@
 """Tests de detección de ciclos, orden, ruta crítica y poda de dominios."""
 
 import itertools
-import random
 
 import pytest
 
-from planificador.modelos import Configuracion, EventoFijo, Tarea
+from planificador.modelos import Configuracion
 from planificador.validacion import (
     ErrorDependencias,
     analizar,
@@ -15,14 +14,7 @@ from planificador.validacion import (
     orden_topologico,
     podar_dominios,
 )
-
-
-def tarea(id: str, duracion: int = 2, **campos) -> Tarea:
-    return Tarea(id=id, nombre=id.upper(), duracion=duracion, prioridad=3, **campos)
-
-
-def evento(id: str, inicio: int, fin: int) -> EventoFijo:
-    return EventoFijo(id=id, nombre=id, inicio=inicio, fin=fin)
+from utilidades import evento, instancia_aleatoria, planes_validos, tarea
 
 
 DIA = Configuracion(num_franjas=10)
@@ -164,50 +156,11 @@ def test_sin_tiempo_despues_de_las_dependencias() -> None:
     assert "después de sus dependencias" in sin_hueco["b"]
 
 
-def _planes_validos(tareas, eventos, num_franjas):
-    """Fuerza bruta: todos los planes válidos (None significa tarea omitida)."""
-    opciones = [[None, *range(num_franjas - t.duracion + 1)] for t in tareas]
-    for combinacion in itertools.product(*opciones):
-        plan = {t.id: s for t, s in zip(tareas, combinacion) if s is not None}
-        por_id = {t.id: t for t in tareas}
-        ocupado = [f for e in eventos for f in range(e.inicio, e.fin)]
-        ocupado += [f for i, s in plan.items() for f in range(s, s + por_id[i].duracion)]
-        if len(ocupado) != len(set(ocupado)):
-            continue
-        if all(_cumple(t, plan, por_id) for t in tareas):
-            yield plan
-
-
-def _cumple(t: Tarea, plan: dict[str, int], por_id: dict[str, Tarea]) -> bool:
-    if t.id not in plan:
-        return not t.obligatoria
-    inicio, fin = plan[t.id], plan[t.id] + t.duracion
-    if t.ventanas and not any(a <= inicio and fin <= b for a, b in t.ventanas):
-        return False
-    if t.plazo_duro and t.plazo is not None and fin > t.plazo:
-        return False
-    return all(d in plan and plan[d] + por_id[d].duracion <= inicio for d in t.depende_de)
-
-
 @pytest.mark.parametrize("semilla", range(150))
 def test_la_poda_no_descarta_inicios_validos(semilla: int) -> None:
-    azar = random.Random(semilla)
-    tareas = [
-        tarea(
-            f"t{i}",
-            azar.randint(1, 3),
-            depende_de=[f"t{j}" for j in range(i) if azar.random() < 0.3],
-            obligatoria=azar.random() < 0.4,
-            plazo=azar.randint(2, 10),
-            plazo_duro=azar.random() < 0.4,
-            ventanas=[(azar.randint(0, 3), azar.randint(6, 10))] if azar.random() < 0.3 else None,
-        )
-        for i in range(4)
-    ]
-    inicio = azar.randint(0, 8)
-    eventos = [evento("clase", inicio, inicio + azar.randint(1, 2))]
+    tareas, eventos = instancia_aleatoria(semilla)
     dominios, _ = podar_dominios(tareas, eventos, DIA)
-    for plan in _planes_validos(tareas, eventos, DIA.num_franjas):
+    for plan in planes_validos(tareas, eventos, DIA.num_franjas):
         for id_tarea, s in plan.items():
             assert s in dominios[id_tarea]
 

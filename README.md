@@ -17,10 +17,17 @@ pip install -r requirements.txt
 pytest
 ```
 
+## Planificar el día de ejemplo
+
+```powershell
+python -c "from planificador.modelos import cargar_dia; from planificador.solver_cpsat import resolver_cpsat; d = cargar_dia('datos/ejemplos/dia_universitario.json'); print(resolver_cpsat(d.tareas, d.eventos, d.configuracion).model_dump_json(indent=2))"
+```
+
 ## Estado
 
 - [x] Fase 1: modelos, conversión de tiempo y validación
-- [ ] Fase 2: solver CP-SAT, respaldo EDF y curva de energía
+- [x] Fase 2: solver CP-SAT, respaldo EDF y curva de energía
+- [ ] Fase 2B: algoritmos del curso (SIS214)
 - [ ] Fase 3: métricas y riesgo
 - [ ] Fase 4: aprendizaje y replanificación
 - [ ] Fase 5: experimentos

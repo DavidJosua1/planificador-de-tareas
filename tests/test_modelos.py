@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from planificador.modelos import Configuracion, EventoFijo, Tarea
+from planificador.modelos import Configuracion, Dia, EventoFijo, Tarea, cargar_dia
 
 BASE = {"id": "a", "nombre": "A", "duracion": 2, "prioridad": 3}
 
@@ -44,3 +44,39 @@ def test_evento_con_fin_anterior_al_inicio() -> None:
 def test_pesos_predeterminados_respetan_el_orden() -> None:
     c = Configuracion()
     assert c.w_omitir > c.w_prioridad > c.w_urgencia >= c.w_energia > c.w_fatiga
+
+
+def _dia(**tarea: object) -> Dia:
+    return Dia.model_validate({"fecha": "2026-12-14", "tareas": [BASE | tarea]})
+
+
+def test_plazo_iso_se_convierte_a_franja() -> None:
+    assert _dia(plazo="2026-12-14T16:00").tareas[0].plazo == 20
+    assert _dia(plazo="2026-12-18T23:59").tareas[0].plazo == 4 * 48 + 35
+
+
+def test_plazo_vencido_queda_en_cero() -> None:
+    assert _dia(plazo="2026-12-10T12:00").tareas[0].plazo == 0
+
+
+@pytest.mark.parametrize("plazo", ["2026-12-18", "2026-12-18T10:00+05:00", "manana"])
+def test_plazo_iso_invalido(plazo: str) -> None:
+    with pytest.raises(ValidationError):
+        _dia(plazo=plazo)
+
+
+def test_horas_de_eventos_y_configuracion_propia() -> None:
+    dia = Dia.model_validate(
+        {
+            "fecha": "2026-12-14",
+            "configuracion": {"inicio_dia": "08:00"},
+            "eventos": [{"id": "c", "nombre": "Clase", "inicio": "09:15", "fin": "10:15"}],
+        }
+    )
+    assert (dia.eventos[0].inicio, dia.eventos[0].fin) == (2, 5)
+
+
+def test_cargar_dia_de_ejemplo() -> None:
+    dia = cargar_dia("datos/ejemplos/dia_universitario.json")
+    assert len(dia.tareas) == 10
+    assert len(dia.eventos) == 3
