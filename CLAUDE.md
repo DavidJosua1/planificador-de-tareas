@@ -1,0 +1,235 @@
+# CLAUDE.md — Planificador inteligente de tareas
+
+Este archivo es el contexto del proyecto para Claude Code. Léelo completo antes de cualquier cambio.
+
+## Qué es el proyecto
+
+Un planificador diario que arma el horario óptimo de un usuario con **CP-SAT (Google OR-Tools)**. Considera:
+
+- prioridad, urgencia y fechas límite,
+- clases y eventos fijos,
+- dependencias entre tareas,
+- el **nivel de energía del usuario a cada hora**, con la curva E(t).
+
+Además:
+
+- estima la **probabilidad de cumplir cada plazo** con una simulación de Monte Carlo,
+- **aprende las duraciones reales** del usuario para corregir la falacia de planificación.
+
+Proyecto académico de Ingeniería de Sistemas (UNAP, Puno, Perú), para el curso SIS214 Análisis y Diseño de Algoritmos. El docente evalúa grafos, árboles, backtracking, flujo máximo y algoritmos probabilísticos (Monte Carlo y Las Vegas): ver la tabla "Temas del curso". Se prioriza la aplicabilidad real, la transparencia del algoritmo y un diseño basado en evidencia.
+
+Documento de diseño completo: https://claude.ai/artifact/BRnALVckWt4489QCiXLVxR
+
+## Reglas para Claude
+
+- **Idioma**: todo el código usa nombres en español (variables, funciones, clases, módulos), en `snake_case` y sin tildes (`duracion`, `prioridad`, `franja_inicio`). Docstrings y comentarios también en español.
+- **Nada cuántico**: no agregar QAOA, Qiskit ni QUBO. El proyecto es clásico.
+- **El LLM nunca decide el plan.** Si en la versión 2 se agrega entrada en lenguaje natural, el LLM solo llena un JSON que se valida. El plan siempre lo genera el solver.
+- **No agregar dependencias** fuera de las listadas sin preguntar primero.
+- **Tests obligatorios**: cada módulo nuevo lleva sus tests en `tests/`. Ejecuta `pytest` después de cada cambio y no termines una tarea con tests fallando.
+- **Trabajo por fases**: implementa una fase a la vez (ver "Fases"). No avances a la siguiente sin que se cumplan los criterios de aceptación de la actual.
+- Cambios pequeños y revisables. Explica qué cambiaste al terminar cada tarea.
+- Usa type hints en todas las funciones públicas.
+
+## Temas del curso
+
+| Tema SIS214 | Dónde se implementa |
+|---|---|
+| Voraces (selección de actividades) | `solver_edf.py` |
+| Programación dinámica (mochila) | `algoritmos_curso/mochila.py` |
+| Árboles | `estructuras/heap.py`, `estructuras/arbol_intervalos.py` |
+| Grafos BFS/DFS | `validacion.py` (DFS de ciclos), `flujo_maximo.py` (BFS) |
+| Caminos (Bellman-Ford) | Ruta crítica con Bellman-Ford |
+| Flujo máximo | `algoritmos_curso/flujo_maximo.py` |
+| Backtracking y ramificación y poda | `algoritmos_curso/backtracking.py`, `branch_and_bound.py` |
+| Probabilísticos: Las Vegas | `algoritmos_curso/las_vegas.py` |
+| Probabilísticos: Monte Carlo | `riesgo.py` |
+| Complejidad | Análisis en docstrings y experimentos de la fase 5 |
+
+Cada uno de estos módulos lleva en su docstring la complejidad temporal del algoritmo.
+
+## Stack
+
+- Python 3.11+
+- `ortools` (CP-SAT)
+- `pydantic` (modelos y validación de datos)
+- `numpy` (Monte Carlo)
+- `scipy` (ajuste de la curva de energía)
+- `pytest` (tests)
+- `streamlit` (interfaz, solo en la fase 6)
+
+## Estructura del repositorio
+
+```
+planificador/
+├── CLAUDE.md
+├── README.md
+├── requirements.txt
+├── planificador/
+│   ├── __init__.py
+│   ├── modelos.py              # Tarea, EventoFijo, Configuracion, Plan (pydantic)
+│   ├── tiempo.py               # conversión hora <-> franja
+│   ├── validacion.py           # DFS de ciclos, orden topológico, ruta crítica, poda de dominios
+│   ├── energia.py              # curva E(t), déficit de energía, ajuste por mínimos cuadrados
+│   ├── solver_cpsat.py         # modelo CP-SAT
+│   ├── solver_edf.py           # respaldo voraz EDF con heap propio
+│   ├── estructuras/
+│   │   ├── heap.py             # min-heap implementado a mano (sin heapq)
+│   │   └── arbol_intervalos.py # árbol de intervalos para huecos libres
+│   ├── algoritmos_curso/
+│   │   ├── backtracking.py     # solver por backtracking
+│   │   ├── branch_and_bound.py # backtracking con poda por cota
+│   │   ├── las_vegas.py        # backtracking aleatorizado con reinicios
+│   │   ├── flujo_maximo.py     # Edmonds-Karp (BFS) para chequeo de factibilidad
+│   │   └── mochila.py          # selección de tareas con programación dinámica
+│   ├── riesgo.py               # simulación de Monte Carlo
+│   ├── aprendizaje.py          # corrección de duraciones por categoría
+│   ├── replanificacion.py      # replanificación estable con AddHint
+│   ├── metricas.py             # métricas de calidad del plan
+│   └── generador_instancias.py # instancias aleatorias con semilla fija
+├── tests/
+├── datos/ejemplos/             # días de ejemplo en JSON
+├── experimentos/               # scripts de comparación y ablación
+└── app.py                      # interfaz Streamlit (fase 6)
+```
+
+## Convenciones del dominio
+
+- **Tiempo discreto**: el día se divide en **franjas de 30 minutos**. La franja 0 es la hora de inicio del día configurada (por defecto 06:00). Todo el solver trabaja con enteros (franjas), nunca con `datetime`.
+- `tiempo.py` es el único módulo que convierte entre hora real y franja.
+- **Plazos en JSON**: en los archivos de entrada el plazo se escribe como fecha y hora ISO (`"2026-12-18T23:59"`). Al cargar el día, `tiempo.py` lo convierte a franja; dentro del sistema el plazo siempre es un entero.
+- **Entorno (Windows)**: usar `.venv` con `py -3.14`; el `python` del PATH (msys64) no tiene pip.
+- **Energía requerida** de una tarea: `baja = 0.3`, `media = 0.6`, `alta = 0.9`. E(t) está normalizada a [0, 1].
+- **CP-SAT solo acepta coeficientes enteros**: escalar todos los pesos ×100 y redondear antes de construir el objetivo.
+
+### Modelo de datos (resumen)
+
+`Tarea`:
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `id` | str | Identificador de la tarea |
+| `nombre` | str | Nombre visible |
+| `duracion` | int | En franjas |
+| `prioridad` | int | De 1 a 5 |
+| `plazo` | int \| None | Franja límite de fin |
+| `plazo_duro` | bool | Si el plazo es restricción dura |
+| `energia` | `"baja"` \| `"media"` \| `"alta"` | Energía que requiere |
+| `categoria` | str | Para historial de duraciones y agrupación |
+| `depende_de` | list[str] | Tareas que deben terminar antes |
+| `obligatoria` | bool | Si no puede quedar fuera del día |
+| `ventanas` | list[tuple[int, int]] \| None | Franjas permitidas |
+
+`EventoFijo`:
+
+| Campo | Tipo |
+|---|---|
+| `id` | str |
+| `nombre` | str |
+| `inicio` | int |
+| `fin` | int |
+
+`Configuracion` incluye: inicio del día, número de franjas, pesos (`w_prioridad`, `w_urgencia`, `w_energia`, `w_fatiga`, `w_omitir`), parámetros de E(t), regla de descanso y límite de tiempo del solver.
+
+## Modelo CP-SAT
+
+**Variables por tarea i:**
+
+- inicio `s_i` y fin `e_i = s_i + d_i`,
+- `IntervalVar` opcional con literal de presencia `o_i`,
+- literales `y[i][t]` = la tarea i empieza en la franja t (`AddExactlyOne` condicionado a `o_i`).
+
+**Restricciones duras:**
+
+- `AddNoOverlap` sobre todas las tareas y los eventos fijos (los eventos son intervalos fijos).
+- Tareas obligatorias: `o_i = 1`.
+- Plazo duro: `e_i <= plazo_i`.
+- Dominio de `s_i` limitado a sus ventanas (`Domain.FromIntervals`), ya podado por `validacion.py`.
+- Dependencias: `s_j >= e_i`.
+
+**Objetivo a minimizar** (pesos escalados a enteros):
+
+- prioridad y urgencia: `w_P · p_i · t̂` y `w_U · u_i · t̂` por cada `y[i][t]`, donde t̂ es la franja normalizada;
+- energía: `w_E · deficit[i][t]` por cada `y[i][t]`, con `deficit = Σ max(0, req_i − E(τ))` sobre las franjas que ocupa la tarea;
+- fatiga: `w_F` por cada par de tareas de energía alta que quedan consecutivas;
+- omisión: `w_O · r_i · (1 − o_i)` para tareas opcionales.
+
+**Parámetros:** `max_time_in_seconds = 1.0` y `num_workers` según los núcleos disponibles. Si no hay solución factible, devolver un `Plan` vacío con el motivo. Si se corta por tiempo, devolver la mejor solución encontrada e indicar su estado (`OPTIMAL` o `FEASIBLE`).
+
+## Fases y criterios de aceptación
+
+### Fase 1 — Datos y validación ✅ (completada)
+- `modelos.py`, `tiempo.py` y `validacion.py`.
+- DFS detecta dependencias circulares y devuelve el ciclo encontrado.
+- Orden topológico y ruta crítica (hora más temprana de inicio).
+- Poda: eliminar franjas imposibles por ventanas, eventos fijos, plazos duros y dependencias.
+- **Aceptación**: tests de ciclos, poda y conversión de tiempo pasan.
+
+### Fase 2 — Solver CP-SAT y respaldo EDF
+- `solver_cpsat.py` con restricciones duras y objetivo completo.
+- `solver_edf.py`: EDF con el heap propio de `estructuras/heap.py` (no `heapq`), respetando eventos fijos y dependencias.
+- `energia.py`: curva E(t) con el modelo de coseno y cálculo del déficit.
+- **Aceptación**:
+  - un día de ejemplo con 10 tareas y 3 clases devuelve un plan factible;
+  - CP-SAT resuelve 20 tareas en menos de 1 s (medirlo y reportarlo);
+  - test que verifica que no hay solapes y que los plazos duros se cumplen.
+
+### Fase 2B — Algoritmos del curso (SIS214)
+Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algoritmos esté **implementado a mano** y se compare con CP-SAT. Estos solvers son para instancias pequeñas (hasta ~8 tareas); CP-SAT sigue siendo el solver de producción.
+
+- `estructuras/heap.py`: min-heap propio (insertar, extraer mínimo, `heapify`) con su análisis O(log n). Lo usa el EDF.
+- `estructuras/arbol_intervalos.py`: árbol de intervalos para consultar huecos libres entre eventos fijos.
+- `algoritmos_curso/backtracking.py`: asigna tareas una por una a sus inicios posibles (los dominios ya podados de `validacion.py`) y retrocede ante un solapamiento o una dependencia rota. Mismo esquema que N-reinas o Sudoku. Devuelve el plan de menor costo y cuenta los nodos explorados.
+- `algoritmos_curso/branch_and_bound.py`: el mismo backtracking, pero poda una rama cuando su costo parcial más una cota inferior del resto ya supera la mejor solución encontrada. Orden de exploración: primero las tareas con menos inicios posibles (heurística MRV).
+- `algoritmos_curso/las_vegas.py`: backtracking con orden aleatorio de tareas e inicios, y reinicios cuando supera un límite de nodos. La respuesta siempre es válida; lo aleatorio es el tiempo. Semilla configurable.
+- `algoritmos_curso/flujo_maximo.py`: Edmonds-Karp (Ford-Fulkerson con BFS). Grafo fuente → tareas (capacidad = duración) → franjas libres permitidas (capacidad 1) → sumidero (capacidad 1). Si el flujo máximo es menor que la suma de duraciones de las obligatorias, el día es infactible. Es un chequeo rápido previo al solver: es una relajación, porque no exige franjas contiguas.
+- `algoritmos_curso/mochila.py`: mochila 0/1 con programación dinámica para elegir qué tareas opcionales incluir: capacidad = franjas libres, peso = duración, valor = prioridad. Reconstruye la selección.
+- En `validacion.py` (o en `algoritmos_curso/`): ruta crítica también con **Bellman-Ford** (pesos negados, camino más largo en un DAG), comparada con la versión por orden topológico.
+- **Aceptación**:
+  - en instancias pequeñas aleatorias, backtracking, branch and bound y Las Vegas obtienen el mismo costo óptimo que CP-SAT (test contra CP-SAT);
+  - branch and bound explora menos nodos que el backtracking simple (se reporta);
+  - el flujo máximo detecta como infactibles los días donde las obligatorias no caben;
+  - el heap propio da el mismo orden que `sorted()` en listas aleatorias (test).
+
+### Fase 3 — Métricas y riesgo
+- `metricas.py`: factibilidad, retraso ponderado, ajuste de energía, racha máxima sin descanso, pares pesados consecutivos.
+- `riesgo.py`: duraciones log-normales, 10.000 simulaciones vectorizadas con NumPy y probabilidad de cumplir cada plazo.
+- **Aceptación**:
+  - con varianza cero, la probabilidad es 0 o 1, según el plan determinista;
+  - 10.000 simulaciones de 20 tareas toman menos de 1 s.
+
+### Fase 4 — Aprendizaje y replanificación
+- `aprendizaje.py`: historial por categoría, factor = mediana de real/estimada, con un factor inicial conservador cuando hay pocos datos.
+- `energia.py`: ajuste de E(t) con `scipy.optimize.curve_fit` a partir de autorreportes (escala 1–5).
+- `replanificacion.py`: congela las tareas pasadas o en curso, usa `AddHint` con el plan anterior y penaliza mover tareas.
+- **Aceptación**: replanificar tras un retraso de 1 franja mueve el menor número de tareas posible (test).
+
+### Fase 5 — Experimentos
+- `generador_instancias.py`: instancias con semilla fija (5, 10, 15 y 20 tareas; 20–30 por tamaño).
+- `experimentos/`:
+  - comparación de solvers: CP-SAT, EDF, backtracking, branch and bound y Las Vegas (calidad, tiempo y nodos explorados), con prueba de Wilcoxon;
+  - gráfico de tiempo vs. número de tareas para mostrar el crecimiento exponencial del backtracking frente a CP-SAT;
+  - ablación con y sin término de energía, y con y sin corrección de duraciones.
+- **Aceptación**: resultados guardados en CSV y gráficos en `experimentos/resultados/`.
+
+### Fase 6 — Interfaz
+- `app.py` en Streamlit:
+  - cargar o crear tareas y eventos fijos,
+  - mostrar el plan como línea de tiempo,
+  - marcar las tareas en riesgo con su probabilidad,
+  - explicar las tareas que no cupieron.
+- **Aceptación**: flujo completo desde ingresar las tareas hasta ver el plan con su riesgo, funcionando en local.
+
+## Comandos
+
+```bash
+pip install -r requirements.txt
+pytest                        # todos los tests
+pytest tests/test_solver_cpsat.py -v
+python -m experimentos.comparacion
+streamlit run app.py
+```
+
+## Fuera de alcance (versión 1)
+
+Planificación semanal, varios usuarios, ubicaciones y traslados, agrupación por contexto, entrada en lenguaje natural con LLM, aprendizaje automático de pesos, integración con Google Calendar y app móvil.

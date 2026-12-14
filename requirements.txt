@@ -1,0 +1,6 @@
+ortools
+pydantic>=2
+numpy
+scipy
+pytest
+streamlit
