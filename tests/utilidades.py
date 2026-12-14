@@ -16,8 +16,10 @@ def evento(id: str, inicio: int, fin: int) -> EventoFijo:
     return EventoFijo(id=id, nombre=id, inicio=inicio, fin=fin)
 
 
-def instancia_aleatoria(semilla: int) -> tuple[list[Tarea], list[EventoFijo]]:
-    """Cuatro tareas y un evento en un día de 10 franjas."""
+def instancia_aleatoria(
+    semilla: int, num_tareas: int = 4, num_franjas: int = 10
+) -> tuple[list[Tarea], list[EventoFijo]]:
+    """Tareas al azar y un evento; por defecto, cuatro en un día de 10 franjas."""
     azar = random.Random(semilla)
     tareas = [
         tarea(
@@ -27,13 +29,15 @@ def instancia_aleatoria(semilla: int) -> tuple[list[Tarea], list[EventoFijo]]:
             energia=azar.choice(["baja", "media", "alta"]),
             depende_de=[f"t{j}" for j in range(i) if azar.random() < 0.3],
             obligatoria=azar.random() < 0.4,
-            plazo=azar.randint(2, 10),
+            plazo=azar.randint(2, num_franjas),
             plazo_duro=azar.random() < 0.4,
-            ventanas=[(azar.randint(0, 3), azar.randint(6, 10))] if azar.random() < 0.3 else None,
+            ventanas=[(azar.randint(0, 3), azar.randint(num_franjas - 4, num_franjas))]
+            if azar.random() < 0.3
+            else None,
         )
-        for i in range(4)
+        for i in range(num_tareas)
     ]
-    inicio = azar.randint(0, 8)
+    inicio = azar.randint(0, num_franjas - 2)
     return tareas, [evento("clase", inicio, inicio + azar.randint(1, 2))]
 
 

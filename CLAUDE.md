@@ -82,6 +82,7 @@ planificador/
 │   │   ├── branch_and_bound.py # backtracking con poda por cota
 │   │   ├── las_vegas.py        # backtracking aleatorizado con reinicios
 │   │   ├── flujo_maximo.py     # Edmonds-Karp (BFS) para chequeo de factibilidad
+│   │   ├── bellman_ford.py     # ruta crítica con Bellman-Ford
 │   │   └── mochila.py          # selección de tareas con programación dinámica
 │   ├── riesgo.py               # simulación de Monte Carlo
 │   ├── aprendizaje.py          # corrección de duraciones por categoría
@@ -186,7 +187,7 @@ planificador/
   - CP-SAT resuelve 20 tareas en menos de 1 s (medirlo y reportarlo);
   - test que verifica que no hay solapes y que los plazos duros se cumplen.
 
-### Fase 2B — Algoritmos del curso (SIS214)
+### Fase 2B — Algoritmos del curso (SIS214) ✅ (completada)
 Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algoritmos esté **implementado a mano** y se compare con CP-SAT. Estos solvers son para instancias pequeñas (hasta ~8 tareas); CP-SAT sigue siendo el solver de producción.
 
 - `estructuras/heap.py`: min-heap propio (insertar, extraer mínimo, `heapify`) con su análisis O(log n). Lo usa el EDF.
