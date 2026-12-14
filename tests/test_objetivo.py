@@ -6,6 +6,7 @@ from planificador.modelos import Configuracion, ParametrosEnergia
 from planificador.objetivo import (
     contar_franjas_sin_descanso,
     contar_pares_pesados,
+    costo_descanso,
     costo_inicio,
     costo_plan,
     franjas_de_trabajo,
@@ -68,6 +69,20 @@ def test_costo_del_plan_incluye_omisiones_y_fatiga() -> None:
 def test_franjas_sin_descanso(trabajo: set[int], minimo_descanso: int, exceso: int) -> None:
     conf = Configuracion(max_franjas_sin_descanso=4, franjas_descanso=minimo_descanso)
     assert contar_franjas_sin_descanso(trabajo, conf) == exceso
+
+
+@pytest.mark.parametrize(
+    ("franjas_seguidas", "costo"),
+    [
+        (4, 0),  # 2 h: gratis
+        (5, 20),  # pasadas las 2 h, leve
+        (6, 40),  # 3 h: todavía leve
+        (7, 3 * 20 + 100),  # pasadas las 3 h, se suma la fuerte
+        (8, 4 * 20 + 2 * 100),
+    ],
+)
+def test_el_descanso_es_escalonado(franjas_seguidas: int, costo: int) -> None:
+    assert costo_descanso(set(range(franjas_seguidas)), Configuracion()) == costo
 
 
 def test_el_almuerzo_no_es_trabajo_y_las_clases_si() -> None:

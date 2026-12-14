@@ -45,6 +45,15 @@ def test_pesos_predeterminados_respetan_el_orden() -> None:
     c = Configuracion()
     assert c.w_omitir > c.w_energia >= c.w_prioridad >= c.w_urgencia > 0
     assert c.w_energia > c.w_fatiga > c.w_descanso
+    assert c.w_energia > c.w_descanso_fuerte > c.w_descanso
+    assert c.max_franjas_sin_descanso < c.max_franjas_sin_descanso_fuerte
+    assert (c.sigma_duracion, c.factor_sesgo_inicial) == (0.3, 1.25)
+
+
+@pytest.mark.parametrize("cambio", [{"sigma_duracion": -0.1}, {"factor_sesgo_inicial": 0}])
+def test_parametros_de_riesgo_invalidos(cambio: dict) -> None:
+    with pytest.raises(ValidationError):
+        Configuracion(**cambio)
 
 
 def _dia(**tarea: object) -> Dia:

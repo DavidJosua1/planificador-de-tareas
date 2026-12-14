@@ -141,6 +141,8 @@ def test_el_descanso_coincide_con_la_fuerza_bruta(semilla: int, minimo_descanso:
             "max_franjas_sin_descanso": 2,
             "franjas_descanso": minimo_descanso,
             "w_descanso": 1.5,
+            "max_franjas_sin_descanso_fuerte": 3 + semilla % 3,
+            "w_descanso_fuerte": 2.0,
         }
     )
     plan = resolver_cpsat(tareas, eventos, conf)
@@ -150,6 +152,13 @@ def test_el_descanso_coincide_con_la_fuerza_bruta(semilla: int, minimo_descanso:
         return
     assert plan.estado == "OPTIMAL"
     assert plan.costo == min(costos)
+
+
+def test_descansar_nunca_justifica_omitir_una_tarea() -> None:
+    """Día lleno: 4 h de clase seguidas y opcionales de prioridad 1."""
+    tareas = [tarea(f"t{i}", 2, prioridad=1) for i in range(4)]
+    plan = resolver_cpsat(tareas, [evento("clase", 0, 8)], Configuracion(num_franjas=16))
+    assert plan.omitidas == {}
 
 
 @pytest.mark.parametrize("minimo_descanso", [1, 2])

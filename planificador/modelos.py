@@ -91,13 +91,23 @@ class Configuracion(ModeloBase):
     w_urgencia: Peso = 0.2
     w_energia: Peso = 3.0
     w_fatiga: Peso = 0.3
-    w_descanso: Peso = 0.1
+    # Descanso escalonado, por cada franja que excede cada umbral. Pasado el
+    # umbral fuerte se pagan los dos pesos.
+    w_descanso: Peso = 0.2
+    w_descanso_fuerte: Peso = 1.0
     w_omitir: Peso = 50.0
     energia: ParametrosEnergia = Field(default_factory=ParametrosEnergia)
-    max_franjas_sin_descanso: Annotated[int, Field(ge=1)] = 4
+    max_franjas_sin_descanso: Annotated[int, Field(ge=1)] = 4  # 2 h: penaliza leve
+    max_franjas_sin_descanso_fuerte: Annotated[int, Field(ge=1)] = 6  # 3 h: penaliza fuerte
     franjas_descanso: Annotated[int, Field(ge=1)] = 1
     # Las tareas de estas categorías cuentan como pausa, no como trabajo.
     categorias_descanso: list[str] = Field(default_factory=lambda: ["comida", "descanso"])
+    # Riesgo (Monte Carlo): la duración real es log-normal.
+    # Desviación estándar del logaritmo de la duración; 0 la hace determinista.
+    sigma_duracion: Annotated[float, Field(ge=0)] = 0.3
+    # Falacia de planificación: mediana de real / estimada que se supone para una
+    # categoría sin historial. 1 significa estimar sin sesgo.
+    factor_sesgo_inicial: Annotated[float, Field(gt=0)] = 1.25
     limite_tiempo_s: Annotated[float, Field(gt=0)] = 1.0
     num_trabajadores: Annotated[int, Field(ge=1)] | None = None  # None: según los núcleos
 

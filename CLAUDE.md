@@ -131,7 +131,7 @@ planificador/
 | `inicio` | int |
 | `fin` | int |
 
-`Configuracion` incluye: inicio del día, número de franjas, pesos (`w_prioridad`, `w_urgencia`, `w_energia`, `w_fatiga`, `w_omitir`), parámetros de E(t), regla de descanso y límite de tiempo del solver.
+`Configuracion` incluye: inicio del día, número de franjas, pesos (`w_prioridad`, `w_urgencia`, `w_energia`, `w_fatiga`, `w_descanso`, `w_descanso_fuerte`, `w_omitir`), parámetros de E(t), regla de descanso, parámetros de riesgo (`sigma_duracion`, `factor_sesgo_inicial`) y límite de tiempo del solver.
 
 ## Modelo CP-SAT
 
@@ -140,6 +140,8 @@ planificador/
 - inicio `s_i` y fin `e_i = s_i + d_i`,
 - `IntervalVar` opcional con literal de presencia `o_i`,
 - literales `y[i][t]` = la tarea i empieza en la franja t (`AddExactlyOne` condicionado a `o_i`).
+
+**Chequeo previo:** antes de construir el modelo, `resolver_cpsat` llama a `flujo_maximo.py`. Si las obligatorias no caben, devuelve un `Plan` infactible sin ejecutar CP-SAT y lo explica con el **corte mínimo**: qué tareas compiten, cuántas franjas necesitan, cuántas tienen permitidas y cuántas faltan. Es una relajación; si no detecta nada, decide CP-SAT.
 
 **Restricciones duras:**
 
@@ -155,7 +157,7 @@ planificador/
 - energía: `w_E · deficit[i][t]` por cada `y[i][t]`, con `deficit = Σ max(0, req_i − E(τ))` sobre las franjas que ocupa la tarea;
 - fatiga: `w_F` por cada par de tareas de energía alta que quedan consecutivas;
 - omisión: `w_O · r_i · (1 − o_i)` para tareas opcionales, con `r_i = prioridad`;
-- descanso: penalización `w_D` por cada franja de trabajo continuo que supere la regla de descanso de `Configuracion`.
+- descanso, **escalonado**: `w_descanso` (0.2) por cada franja de trabajo que pase de 2 h seguidas y, además, `w_descanso_fuerte` (1.0) por cada una que pase de 3 h. Los eventos fijos cuentan como trabajo; "comida" y "descanso" cuentan como pausa.
 
 **Calibración de pesos (decisión tomada tras la fase 2):**
 
@@ -165,9 +167,20 @@ planificador/
   - El **plazo** garantiza que la tarea termine a tiempo.
   - Dentro de la ventana factible, la **energía** decide **a qué hora** va cada tarea.
 - Por eso, en el término de colocación, `w_energia >= w_prioridad`, y la importancia domina en la omisión (`w_omitir` alto). Así se mantiene "importancia antes que urgencia" sin anular el efecto de la energía.
-- **Test de calibración obligatorio:** una tarea de energía alta con plazo hoy no debe quedar en la franja de menor energía si existe otra franja de más energía antes de su plazo y libre.
+- **Test de calibración obligatorio:** una tarea de energía alta con plazo hoy no debe quedar en la franja de menor energía si existe otra franja de más energía antes de su plazo y libre. La regla es entre energía y **prioridad/urgencia**, así que se prueba sin el término de descanso.
+- **El descanso fuerte puede pesar más que la energía** (decisión de la fase 3): antes que juntar más de 3 h seguidas se acepta una hora de menos energía. Lo fija un test.
+- Pesos de descanso elegidos midiendo los días de ejemplo: con 0.1 y 0.5 quedaban tramos de 3 h en el día con holgura; con 0.2 y 1.0 no pasa de 2 h.
 
 **Parámetros:** `max_time_in_seconds = 1.0` y `num_workers` según los núcleos disponibles. Si no hay solución factible, devolver un `Plan` vacío con el motivo. Si se corta por tiempo, devolver la mejor solución encontrada e indicar su estado (`OPTIMAL` o `FEASIBLE`).
+
+## Riesgo (Monte Carlo)
+
+- Duración simulada: `d · f · exp(sigma · Z)`, log-normal con mediana `d · f`.
+- `sigma = Configuracion.sigma_duracion` (0.3).
+- `f` es el factor real/estimada de la categoría. **Sin historial, `f = factor_sesgo_inicial` (1.25)**, por la falacia de planificación. La fase 4 entrega los factores aprendidos en el argumento `factores`.
+- El riesgo recibe siempre la duración **estimada original**; si el plan se armó con duraciones corregidas, no se vuelve a corregir la entrada.
+- Ejecución simulada: las tareas en el orden del plan, ninguna antes de su hora, y los eventos fijos interrumpen la tarea en curso, que se retoma al salir.
+- El solver no conoce el riesgo: puede dejar una tarea con poco margen antes de su plazo.
 
 ## Fases y criterios de aceptación
 
@@ -204,11 +217,11 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
   - el flujo máximo detecta como infactibles los días donde las obligatorias no caben;
   - el heap propio da el mismo orden que `sorted()` en listas aleatorias (test).
 
-### Fase 3 — Métricas y riesgo
+### Fase 3 — Métricas y riesgo ✅ (completada)
 - `metricas.py`: factibilidad, retraso ponderado, ajuste de energía, racha máxima sin descanso, pares pesados consecutivos.
 - `riesgo.py`: duraciones log-normales, 10.000 simulaciones vectorizadas con NumPy y probabilidad de cumplir cada plazo.
 - **Aceptación**:
-  - con varianza cero, la probabilidad es 0 o 1, según el plan determinista;
+  - con varianza cero, la probabilidad es 0 o 1, según el plan determinista (con factor 1, el plan tal cual);
   - 10.000 simulaciones de 20 tareas toman menos de 1 s.
 
 ### Fase 4 — Aprendizaje y replanificación

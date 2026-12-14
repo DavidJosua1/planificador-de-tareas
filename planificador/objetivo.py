@@ -10,7 +10,8 @@ Cada término blando se normaliza a [0, 1] antes de aplicar su peso:
     energía     déficit / (energía requerida · duración): fracción que falta
     omisión     p / 5
     fatiga      1 por cada par de tareas pesadas seguidas
-    descanso    1 por cada franja de trabajo que excede la regla de descanso
+    descanso    1 por cada franja de trabajo que excede cada umbral de descanso
+                (leve y fuerte, cada uno con su peso)
 """
 
 from planificador.energia import curva_energia, deficit_energia
@@ -67,9 +68,13 @@ def contar_pares_pesados(tareas: list[Tarea], inicios: dict[str, int]) -> int:
     return sum(inicios[t.id] in fines for t in pesadas)
 
 
-def costo_franja_sin_descanso(configuracion: Configuracion) -> int:
-    """Costo de cada franja de trabajo que excede la regla de descanso."""
-    return round(ESCALA * configuracion.w_descanso)
+def niveles_descanso(configuracion: Configuracion) -> tuple[tuple[int, int], ...]:
+    """Pares (franjas seguidas permitidas, costo de cada franja que las excede)."""
+    c = configuracion
+    return (
+        (c.max_franjas_sin_descanso, round(ESCALA * c.w_descanso)),
+        (c.max_franjas_sin_descanso_fuerte, round(ESCALA * c.w_descanso_fuerte)),
+    )
 
 
 def es_descanso(tarea: Tarea, configuracion: Configuracion) -> bool:
@@ -114,10 +119,21 @@ def longitudes_de_racha(trabajo: set[int], configuracion: Configuracion) -> list
     return rachas
 
 
-def contar_franjas_sin_descanso(trabajo: set[int], configuracion: Configuracion) -> int:
-    """Franjas de trabajo que exceden `max_franjas_sin_descanso`."""
-    maximo = configuracion.max_franjas_sin_descanso
+def contar_franjas_sin_descanso(
+    trabajo: set[int], configuracion: Configuracion, maximo: int | None = None
+) -> int:
+    """Franjas de trabajo cuya racha supera `maximo` (por defecto, el umbral leve)."""
+    if maximo is None:
+        maximo = configuracion.max_franjas_sin_descanso
     return sum(r > maximo for r in longitudes_de_racha(trabajo, configuracion))
+
+
+def costo_descanso(trabajo: set[int], configuracion: Configuracion) -> int:
+    """Penalización escalonada por trabajar seguido."""
+    return sum(
+        costo * contar_franjas_sin_descanso(trabajo, configuracion, maximo)
+        for maximo, costo in niveles_descanso(configuracion)
+    )
 
 
 def costo_plan(
@@ -136,8 +152,7 @@ def costo_plan(
     )
     total += costo_par_pesado(configuracion) * contar_pares_pesados(tareas, inicios)
     trabajo = franjas_de_trabajo(tareas, eventos, inicios, configuracion)
-    exceso = contar_franjas_sin_descanso(trabajo, configuracion)
-    return total + costo_franja_sin_descanso(configuracion) * exceso
+    return total + costo_descanso(trabajo, configuracion)
 
 
 def _motivo_omision(tarea: Tarea, inicios: dict[str, int], sin_hueco: dict[str, str]) -> str:

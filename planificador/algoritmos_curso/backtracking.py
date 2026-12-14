@@ -22,9 +22,8 @@ from planificador.energia import curva_energia
 from planificador.modelos import Configuracion, EventoFijo, Plan, Tarea
 from planificador.objetivo import (
     construir_plan,
-    contar_franjas_sin_descanso,
     contar_pares_pesados,
-    costo_franja_sin_descanso,
+    costo_descanso,
     costo_inicio,
     costo_omision,
     costo_par_pesado,
@@ -127,9 +126,8 @@ class Busqueda:
         """
         c = self.configuracion
         trabajo = franjas_de_trabajo(self.tareas, self.eventos, self.inicios, c)
-        return costo_par_pesado(c) * contar_pares_pesados(
-            self.tareas, self.inicios
-        ) + costo_franja_sin_descanso(c) * contar_franjas_sin_descanso(trabajo, c)
+        pares = contar_pares_pesados(self.tareas, self.inicios)
+        return costo_par_pesado(c) * pares + costo_descanso(trabajo, c)
 
     # --- Recorrido -----------------------------------------------------------
 

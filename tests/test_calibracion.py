@@ -13,16 +13,35 @@ def _energia_media(configuracion: Configuracion, inicio: int, duracion: int) -> 
     return sum(curva_energia(configuracion)[inicio : inicio + duracion]) / duracion
 
 
+def _dia_con_dos_huecos(primero: int, segundo: int) -> list:
+    """Clases todo el día salvo dos huecos de 3 franjas."""
+    bloques = [(0, primero), (primero + 3, segundo), (segundo + 3, 32)]
+    return [evento(f"e{n}", a, b) for n, (a, b) in enumerate(bloques) if b > a]
+
+
 @pytest.mark.parametrize(("hueco_bajo", "hueco_alto"), [(0, 12), (18, 6), (18, 12), (0, 6)])
 def test_pesada_de_hoy_evita_el_hueco_de_menor_energia(hueco_bajo: int, hueco_alto: int) -> None:
-    conf = Configuracion()
+    """Prioridad y urgencia no anulan la energía.
+
+    Sin el término de descanso: el día es casi todo clase y ahí el descanso
+    pesaría más que la energía (ver el test siguiente).
+    """
+    conf = Configuracion(w_descanso=0, w_descanso_fuerte=0)
     assert _energia_media(conf, hueco_alto, 3) > _energia_media(conf, hueco_bajo, 3)
-    primero, segundo = sorted((hueco_bajo, hueco_alto))
-    bloques = [(0, primero), (primero + 3, segundo), (segundo + 3, 32)]
-    eventos = [evento(f"e{n}", a, b) for n, (a, b) in enumerate(bloques) if b > a]
+    eventos = _dia_con_dos_huecos(*sorted((hueco_bajo, hueco_alto)))
     informe = tarea("informe", 3, prioridad=5, energia="alta", plazo=32, plazo_duro=True)
     plan = resolver_cpsat([informe], eventos, conf)
     assert inicios_de(plan) == {"informe": hueco_alto}
+
+
+def test_el_descanso_fuerte_pesa_mas_que_la_energia() -> None:
+    """Decisión de diseño: antes que juntar más de 3 h, se acepta una peor hora.
+
+    Trabajar en el hueco de las 12:00 quitaría la única pausa de la mañana.
+    """
+    informe = tarea("informe", 3, prioridad=5, energia="alta", plazo=32, plazo_duro=True)
+    plan = resolver_cpsat([informe], _dia_con_dos_huecos(0, 12), Configuracion())
+    assert inicios_de(plan) == {"informe": 0}
 
 
 def test_pesada_de_hoy_va_cerca_del_pico_en_un_dia_libre() -> None:

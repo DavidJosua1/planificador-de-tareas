@@ -12,6 +12,10 @@ from planificador.solver_cpsat import resolver_cpsat
 from utilidades import evento, instancia_aleatoria, tarea
 
 
+SIN_SESGO = Configuracion(factor_sesgo_inicial=1)
+EXACTO = Configuracion(factor_sesgo_inicial=1, sigma_duracion=0)
+
+
 def _plan(tareas, inicios: dict[str, int]) -> Plan:
     por_id = {t.id: t for t in tareas}
     return Plan(
@@ -30,7 +34,7 @@ def test_sin_varianza_la_probabilidad_es_cero_o_uno() -> None:
         tarea("con-evento", 3, plazo=11),
     ]
     plan = _plan(tareas, {"justa": 0, "tarde": 4, "con-evento": 8})
-    riesgo = simular_riesgo(plan, tareas, [evento("e", 6, 8)], sigma=0)
+    riesgo = simular_riesgo(plan, tareas, [evento("e", 6, 8)], EXACTO)
     assert riesgo == {"justa": 1.0, "tarde": 0.0, "con-evento": 1.0}
 
 
@@ -39,7 +43,8 @@ def test_sin_varianza_coincide_con_el_plan_de_un_dia_real(nombre: str) -> None:
     dia = cargar_dia(f"datos/ejemplos/{nombre}.json")
     plan = resolver_cpsat(dia.tareas, dia.eventos, dia.configuracion)
     fines = {a.id_tarea: a.fin for a in plan.asignaciones}
-    riesgo = simular_riesgo(plan, dia.tareas, dia.eventos, dia.configuracion, sigma=0)
+    conf = dia.configuracion.model_copy(update={"sigma_duracion": 0, "factor_sesgo_inicial": 1})
+    riesgo = simular_riesgo(plan, dia.tareas, dia.eventos, conf)
     assert riesgo == {
         t.id: float(fines[t.id] <= t.plazo) for t in dia.tareas if t.plazo is not None
     }
@@ -48,8 +53,31 @@ def test_sin_varianza_coincide_con_el_plan_de_un_dia_real(nombre: str) -> None:
 def test_sin_holgura_la_probabilidad_es_un_medio() -> None:
     """La estimación es la mediana: terminar justo en el plazo es cara o sello."""
     tareas = [tarea("a", 4, plazo=4)]
-    riesgo = simular_riesgo(_plan(tareas, {"a": 0}), tareas, [])
+    riesgo = simular_riesgo(_plan(tareas, {"a": 0}), tareas, [], SIN_SESGO)
     assert riesgo["a"] == pytest.approx(0.5, abs=0.02)
+
+
+def test_el_sesgo_inicial_baja_la_probabilidad() -> None:
+    """Con mediana 1.25 · d: P(Z <= -ln(1.25) / 0.3) = P(Z <= -0.744) = 0.228."""
+    tareas = [tarea("a", 4, plazo=4)]
+    riesgo = simular_riesgo(_plan(tareas, {"a": 0}), tareas, [])
+    assert riesgo["a"] == pytest.approx(0.228, abs=0.02)
+
+
+def test_el_historial_de_una_categoria_reemplaza_al_sesgo() -> None:
+    tareas = [tarea("a", 4, plazo=4, categoria="estudio")]
+    plan = _plan(tareas, {"a": 0})
+    propio = simular_riesgo(plan, tareas, [], factores={"estudio": 1.0})["a"]
+    ajeno = simular_riesgo(plan, tareas, [], factores={"salud": 1.0})["a"]
+    assert propio == pytest.approx(0.5, abs=0.02)
+    assert ajeno == pytest.approx(0.228, abs=0.02)
+
+
+def test_sin_varianza_y_con_sesgo_sigue_siendo_cero_o_uno() -> None:
+    tareas = [tarea("a", 4, plazo=4), tarea("b", 4, plazo=11)]  # duran 5 franjas
+    plan = _plan(tareas, {"a": 0, "b": 4})
+    conf = Configuracion(sigma_duracion=0)
+    assert simular_riesgo(plan, tareas, [], conf) == {"a": 0.0, "b": 1.0}
 
 
 def test_mas_holgura_da_mas_probabilidad() -> None:
@@ -58,26 +86,35 @@ def test_mas_holgura_da_mas_probabilidad() -> None:
         tareas = [tarea("a", 4, plazo=plazo)]
         probabilidades.append(simular_riesgo(_plan(tareas, {"a": 0}), tareas, [])["a"])
     assert probabilidades == sorted(probabilidades)
-    assert probabilidades[-1] > 0.98
+    assert probabilidades[-1] > 0.9
 
 
 def test_el_retraso_se_propaga_a_la_siguiente_tarea() -> None:
     tareas = [tarea("a", 4), tarea("b", 2, plazo=7)]
-    pegada = simular_riesgo(_plan(tareas, {"a": 0, "b": 4}), tareas, [])["b"]
-    sola = simular_riesgo(_plan(tareas[1:], {"b": 4}), tareas, [])["b"]
+    pegada = simular_riesgo(_plan(tareas, {"a": 0, "b": 4}), tareas, [], SIN_SESGO)["b"]
+    sola = simular_riesgo(_plan(tareas[1:], {"b": 4}), tareas, [], SIN_SESGO)["b"]
     assert pegada < sola - 0.05
 
 
 def test_un_evento_interrumpe_la_tarea() -> None:
     """Si no acaba antes de la clase, termina después de ella: P(d <= 2) = 1/2."""
     tareas = [tarea("a", 2, plazo=3)]
-    riesgo = simular_riesgo(_plan(tareas, {"a": 0}), tareas, [evento("clase", 2, 6)])
+    eventos = [evento("clase", 2, 6)]
+    riesgo = simular_riesgo(_plan(tareas, {"a": 0}), tareas, eventos, SIN_SESGO)
     assert riesgo["a"] == pytest.approx(0.5, abs=0.02)
 
 
 def test_tareas_fuera_del_plan() -> None:
     tareas = [tarea("hoy", plazo=20), tarea("luego", plazo=200), tarea("libre")]
     assert simular_riesgo(_plan(tareas, {}), tareas, []) == {"hoy": 0.0}
+
+
+def test_el_dia_pequeno_tiene_tareas_en_riesgo() -> None:
+    dia = cargar_dia("datos/ejemplos/dia_pequeno.json")
+    plan = resolver_cpsat(dia.tareas, dia.eventos, dia.configuracion)
+    riesgo = simular_riesgo(plan, dia.tareas, dia.eventos, dia.configuracion)
+    assert set(riesgo) == {"informe", "subir", "estudiar", "lectura"}
+    assert all(0 < p < 0.6 for p in riesgo.values()), riesgo
 
 
 def test_es_reproducible_con_la_misma_semilla() -> None:
@@ -88,7 +125,7 @@ def test_es_reproducible_con_la_misma_semilla() -> None:
     )
 
 
-@pytest.mark.parametrize("parametros", [{"sigma": -0.1}, {"num_simulaciones": 0}])
+@pytest.mark.parametrize("parametros", [{"factores": {"a": 0}}, {"num_simulaciones": 0}])
 def test_rechaza_parametros_invalidos(parametros: dict) -> None:
     with pytest.raises(ValueError):
         simular_riesgo(Plan(estado="OPTIMAL"), [], [], **parametros)

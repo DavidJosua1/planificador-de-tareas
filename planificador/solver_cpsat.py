@@ -4,15 +4,16 @@ import os
 
 from ortools.sat.python import cp_model
 
+from planificador.algoritmos_curso.flujo_maximo import comprobar_factibilidad
 from planificador.energia import curva_energia
 from planificador.modelos import Configuracion, EventoFijo, Plan, Tarea
 from planificador.objetivo import (
     construir_plan,
-    costo_franja_sin_descanso,
     costo_inicio,
     costo_omision,
     costo_par_pesado,
     es_descanso,
+    niveles_descanso,
 )
 from planificador.solver_edf import resolver_edf
 from planificador.validacion import ResultadoValidacion, analizar
@@ -136,14 +137,13 @@ class _Modelo:
     ) -> None:
         """exceso_f = 1 si la franja f es de trabajo y no hubo descanso antes.
 
-        "Antes" son las `max_franjas_sin_descanso` franjas previas. Es el mismo
-        conteo que `objetivo.contar_franjas_sin_descanso`.
+        Hay un exceso por cada nivel: "antes" son las `maximo` franjas previas.
+        Es el mismo conteo que `objetivo.costo_descanso`.
         """
-        costo = costo_franja_sin_descanso(configuracion)
-        if costo == 0:
+        niveles = [(m, c) for m, c in niveles_descanso(configuracion) if c > 0]
+        if not niveles:
             return
         num_franjas = configuracion.num_franjas
-        maximo = configuracion.max_franjas_sin_descanso
         con_evento = {f for e in eventos for f in range(e.inicio, e.fin)}
         trabajo = []  # 1, 0 o una expresión que vale 0 o 1
         for f in range(num_franjas):
@@ -157,12 +157,13 @@ class _Modelo:
             trabajo.append(1 if f in con_evento else sum(cubren))
 
         activa = self._franjas_activas(trabajo, configuracion.franjas_descanso)
-        for f in range(maximo, num_franjas):
-            if isinstance(trabajo[f], int) and trabajo[f] == 0:
-                continue
-            exceso = self.cp.new_bool_var(f"exceso_{f}")
-            self.cp.add(exceso >= trabajo[f] + sum(activa[f - maximo : f]) - maximo)
-            self._objetivo.append(costo * exceso)
+        for maximo, costo in niveles:
+            for f in range(maximo, num_franjas):
+                if isinstance(trabajo[f], int) and trabajo[f] == 0:
+                    continue
+                exceso = self.cp.new_bool_var(f"exceso_{maximo}_{f}")
+                self.cp.add(exceso >= trabajo[f] + sum(activa[f - maximo : f]) - maximo)
+                self._objetivo.append(costo * exceso)
 
     def _franjas_activas(self, trabajo: list, minimo_descanso: int) -> list:
         """Franjas que forman parte de una racha: trabajo o huecos demasiado cortos."""
@@ -198,6 +199,10 @@ def resolver_cpsat(
     validacion = analizar(tareas, eventos, configuracion)
     if not validacion.es_valido:
         return Plan(estado="INFEASIBLE", motivo="; ".join(validacion.errores))
+    # Chequeo rápido: si el flujo no alcanza, se explica sin construir el modelo.
+    flujo = comprobar_factibilidad(tareas, eventos, configuracion, validacion)
+    if not flujo.factible:
+        return Plan(estado="INFEASIBLE", motivo=flujo.explicacion(tareas, configuracion))
 
     modelo = _Modelo(tareas, eventos, configuracion, validacion)
     solver = cp_model.CpSolver()

@@ -4,9 +4,14 @@ Monte Carlo: el tiempo de cómputo es fijo (N simulaciones) y lo aproximado es l
 respuesta. El error estándar de una probabilidad estimada es a lo más
 0.5 / raíz(N), es decir 0.005 con N = 10 000.
 
-Modelo de duraciones: cada tarea dura d · exp(sigma · Z), con Z normal estándar.
-Es log-normal y su mediana es la duración estimada d. Con sigma = 0 la
-simulación reproduce el plan.
+Modelo de duraciones: cada tarea dura d · f · exp(sigma · Z), con Z normal
+estándar. Es log-normal con mediana d · f, donde d es la duración estimada y f el
+factor de su categoría (real / estimada). Sin historial, f es
+`Configuracion.factor_sesgo_inicial` (1.25, falacia de planificación); sigma es
+`Configuracion.sigma_duracion`. Con sigma = 0 y f = 1 se reproduce el plan.
+
+Las tareas deben traer la duración estimada original: si el plan se armó con
+duraciones ya corregidas, pasarlas aquí contaría el sesgo dos veces.
 
 Cómo se ejecuta el plan en cada simulación:
 
@@ -25,7 +30,7 @@ respuesta exacta y tiempo aleatorio. Ese costo es el del solver, por corrida.
 """
 
 import csv
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import astuple, dataclass, fields
 from pathlib import Path
 from time import perf_counter
@@ -35,7 +40,6 @@ import numpy as np
 from planificador.algoritmos_curso.las_vegas import resolver_las_vegas
 from planificador.modelos import Configuracion, EventoFijo, Plan, Tarea
 
-SIGMA_PREDETERMINADO = 0.3
 SIMULACIONES_PREDETERMINADAS = 10_000
 _TOLERANCIA = 1e-9
 
@@ -45,18 +49,20 @@ def simular_riesgo(
     tareas: list[Tarea],
     eventos: list[EventoFijo],
     configuracion: Configuracion | None = None,
-    sigma: float = SIGMA_PREDETERMINADO,
+    factores: Mapping[str, float] | None = None,
     num_simulaciones: int = SIMULACIONES_PREDETERMINADAS,
     semilla: int = 0,
 ) -> dict[str, float]:
     """Probabilidad de que cada tarea con plazo lo cumpla si se sigue el plan.
 
-    `sigma` es la desviación del logaritmo de la duración. Una tarea que quedó
+    `factores` son los factores real / estimada por categoría que ya se conocen;
+    las demás categorías usan el factor de sesgo inicial. Una tarea que quedó
     fuera del plan tiene probabilidad 0 si vence dentro del día; si vence
     después no aparece, porque todavía puede hacerse otro día.
     """
-    if sigma < 0:
-        raise ValueError("sigma no puede ser negativo")
+    factores = factores or {}
+    if any(f <= 0 for f in factores.values()):
+        raise ValueError("los factores deben ser positivos")
     if num_simulaciones < 1:
         raise ValueError("se necesita al menos una simulación")
     configuracion = configuracion or Configuracion()
@@ -68,7 +74,9 @@ def simular_riesgo(
     fin_anterior = np.zeros(num_simulaciones)
     for asignacion in sorted(plan.asignaciones, key=lambda a: a.inicio):
         tarea = por_id[asignacion.id_tarea]
-        duracion = tarea.duracion * np.exp(sigma * azar.standard_normal(num_simulaciones))
+        factor = factores.get(tarea.categoria, configuracion.factor_sesgo_inicial)
+        ruido = np.exp(configuracion.sigma_duracion * azar.standard_normal(num_simulaciones))
+        duracion = tarea.duracion * factor * ruido
         comienzo = np.maximum(asignacion.inicio, fin_anterior)
         fin = comienzo + duracion
         for inicio_evento, fin_evento in bloqueos:

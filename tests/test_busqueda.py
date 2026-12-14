@@ -20,7 +20,9 @@ def _configuracion(num_franjas: int, semilla: int) -> Configuracion:
         limite_tiempo_s=10,
         max_franjas_sin_descanso=2 + semilla % 3,
         franjas_descanso=1 + semilla % 2,
+        max_franjas_sin_descanso_fuerte=3 + semilla % 4,
         w_descanso=[0.1, 1.5][semilla % 2],
+        w_descanso_fuerte=[1.0, 2.5, 0.0][semilla % 3],
         w_fatiga=[0.3, 2.0][semilla // 2 % 2],
     )
 
