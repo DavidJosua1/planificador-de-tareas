@@ -12,7 +12,16 @@ Cada término blando se normaliza a [0, 1] antes de aplicar su peso:
     fatiga      1 por cada par de tareas pesadas seguidas
     descanso    1 por cada franja de trabajo que excede cada umbral de descanso
                 (leve y fuerte, cada uno con su peso)
+    margen      fracción de la duración pesimista (percentil 90) que quedaría
+                después del plazo
+
+El margen usa la misma log-normal que el riesgo: la tarea dura d · f · exp(sigma·Z)
+y su percentil 90 es P90. Se penaliza cuando inicio + P90 supera el plazo, es
+decir, cuando fin + colchón lo supera, con colchón = P90 - d.
 """
+
+from math import exp
+from statistics import NormalDist
 
 from planificador.energia import curva_energia, deficit_energia
 from planificador.modelos import (
@@ -28,6 +37,8 @@ from planificador.modelos import (
 from planificador.tiempo import FRANJAS_POR_DIA
 
 ESCALA = 100
+PERCENTIL_MARGEN = 0.9
+_Z_MARGEN = NormalDist().inv_cdf(PERCENTIL_MARGEN)
 
 
 def urgencia(tarea: Tarea) -> float:
@@ -37,10 +48,24 @@ def urgencia(tarea: Tarea) -> float:
     return 1 / (tarea.plazo // FRANJAS_POR_DIA + 1)
 
 
+def duracion_pesimista(tarea: Tarea, configuracion: Configuracion) -> float:
+    """Percentil 90 de lo que puede durar la tarea, en franjas."""
+    factor = 1.0 if tarea.duracion_corregida else configuracion.factor_sesgo_inicial
+    return tarea.duracion * factor * exp(_Z_MARGEN * configuracion.sigma_duracion)
+
+
+def falta_de_margen(tarea: Tarea, inicio: int, configuracion: Configuracion) -> float:
+    """Fracción de la duración pesimista que queda después del plazo, en [0, 1]."""
+    if tarea.plazo is None:
+        return 0.0
+    p90 = duracion_pesimista(tarea, configuracion)
+    return min(1.0, max(0.0, inicio + p90 - tarea.plazo) / p90)
+
+
 def costo_inicio(
     tarea: Tarea, inicio: int, curva: list[float], configuracion: Configuracion
 ) -> int:
-    """Costo de empezar la tarea en `inicio`: prioridad, urgencia y energía."""
+    """Costo de empezar la tarea en `inicio`: prioridad, urgencia, energía y margen."""
     c = configuracion
     franja_normalizada = inicio / max(1, c.num_franjas - 1)
     importancia = tarea.prioridad / PRIORIDAD_MAXIMA
@@ -48,12 +73,19 @@ def costo_inicio(
     requerida = ENERGIA_REQUERIDA[tarea.energia]
     deficit = deficit_energia(requerida, curva, inicio, tarea.duracion)
     falta = deficit / (requerida * tarea.duracion)
-    return round(ESCALA * (peso_temprano * franja_normalizada + c.w_energia * falta))
+    margen = c.w_margen * falta_de_margen(tarea, inicio, c)
+    return round(ESCALA * (peso_temprano * franja_normalizada + c.w_energia * falta + margen))
 
 
 def costo_omision(tarea: Tarea, configuracion: Configuracion) -> int:
-    """Costo de dejar fuera la tarea. Su valor es la prioridad."""
-    return round(ESCALA * configuracion.w_omitir * tarea.prioridad / PRIORIDAD_MAXIMA)
+    """Costo de dejar fuera la tarea. Su valor es la prioridad.
+
+    Si vence dentro del día, omitirla además la deja sin ningún margen; sin esto,
+    una tarea vencida saldría más barata fuera que dentro.
+    """
+    c = configuracion
+    sin_margen = c.w_margen if tarea.plazo is not None and tarea.plazo <= c.num_franjas else 0
+    return round(ESCALA * (c.w_omitir * tarea.prioridad / PRIORIDAD_MAXIMA + sin_margen))
 
 
 def costo_par_pesado(configuracion: Configuracion) -> int:

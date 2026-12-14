@@ -121,6 +121,7 @@ planificador/
 | `depende_de` | list[str] | Tareas que deben terminar antes |
 | `obligatoria` | bool | Si no puede quedar fuera del día |
 | `ventanas` | list[tuple[int, int]] \| None | Franjas permitidas |
+| `duracion_corregida` | bool | La duración ya incluye el factor aprendido (lo marca `aprendizaje.py`) |
 
 `EventoFijo`:
 
@@ -131,7 +132,7 @@ planificador/
 | `inicio` | int |
 | `fin` | int |
 
-`Configuracion` incluye: inicio del día, número de franjas, pesos (`w_prioridad`, `w_urgencia`, `w_energia`, `w_fatiga`, `w_descanso`, `w_descanso_fuerte`, `w_omitir`), parámetros de E(t), regla de descanso, parámetros de riesgo (`sigma_duracion`, `factor_sesgo_inicial`) y límite de tiempo del solver.
+`Configuracion` incluye: inicio del día, número de franjas, pesos (`w_prioridad`, `w_urgencia`, `w_energia`, `w_fatiga`, `w_descanso`, `w_descanso_fuerte`, `w_omitir`, `w_margen`), parámetros de E(t), regla de descanso, parámetros de riesgo y aprendizaje (`sigma_duracion`, `factor_sesgo_inicial`, `min_registros_factor`) y límite de tiempo del solver.
 
 ## Modelo CP-SAT
 
@@ -158,6 +159,7 @@ planificador/
 - fatiga: `w_F` por cada par de tareas de energía alta que quedan consecutivas;
 - omisión: `w_O · r_i · (1 − o_i)` para tareas opcionales, con `r_i = prioridad`;
 - descanso, **escalonado**: `w_descanso` (0.2) por cada franja de trabajo que pase de 2 h seguidas y, además, `w_descanso_fuerte` (1.0) por cada una que pase de 3 h. Los eventos fijos cuentan como trabajo; "comida" y "descanso" cuentan como pausa.
+- margen ante el plazo: `w_margen` (3.0) por la fracción de la duración pesimista que queda después del plazo, `min(1, max(0, s_i + P90_i − plazo_i) / P90_i)`. `P90_i` es el percentil 90 de la log-normal del riesgo, así que se penaliza cuando `fin + colchón > plazo`, con `colchón = P90 − duración`. Vale para plazos blandos y duros. Omitir una tarea que vence dentro del día también lo paga.
 
 **Calibración de pesos (decisión tomada tras la fase 2):**
 
@@ -167,7 +169,8 @@ planificador/
   - El **plazo** garantiza que la tarea termine a tiempo.
   - Dentro de la ventana factible, la **energía** decide **a qué hora** va cada tarea.
 - Por eso, en el término de colocación, `w_energia >= w_prioridad`, y la importancia domina en la omisión (`w_omitir` alto). Así se mantiene "importancia antes que urgencia" sin anular el efecto de la energía.
-- **Test de calibración obligatorio:** una tarea de energía alta con plazo hoy no debe quedar en la franja de menor energía si existe otra franja de más energía antes de su plazo y libre. La regla es entre energía y **prioridad/urgencia**, así que se prueba sin el término de descanso.
+- **Test de calibración obligatorio:** una tarea de energía alta con plazo hoy no debe quedar en la franja de menor energía si existe otra franja de más energía, libre, que le deje margen antes de su plazo. La regla es entre energía y **prioridad/urgencia**, así que se prueba sin el término de descanso.
+- **El margen puede pesar más que la energía:** con un plazo cercano, la tarea se adelanta aunque caiga en una hora de poca energía. Lo fija un test.
 - **El descanso fuerte puede pesar más que la energía** (decisión de la fase 3): antes que juntar más de 3 h seguidas se acepta una hora de menos energía. Lo fija un test.
 - Pesos de descanso elegidos midiendo los días de ejemplo: con 0.1 y 0.5 quedaban tramos de 3 h en el día con holgura; con 0.2 y 1.0 no pasa de 2 h.
 
@@ -180,7 +183,7 @@ planificador/
 - `f` es el factor real/estimada de la categoría. **Sin historial, `f = factor_sesgo_inicial` (1.25)**, por la falacia de planificación. La fase 4 entrega los factores aprendidos en el argumento `factores`.
 - El riesgo recibe siempre la duración **estimada original**; si el plan se armó con duraciones corregidas, no se vuelve a corregir la entrada.
 - Ejecución simulada: las tareas en el orden del plan, ninguna antes de su hora, y los eventos fijos interrumpen la tarea en curso, que se retoma al salir.
-- El solver no conoce el riesgo: puede dejar una tarea con poco margen antes de su plazo.
+- El solver no simula: usa el término de margen, que mira cada tarea por separado. No ve el retraso acumulado de las anteriores ni las interrupciones por eventos, así que una tarea puede seguir en riesgo.
 
 ## Fases y criterios de aceptación
 
@@ -224,11 +227,16 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
   - con varianza cero, la probabilidad es 0 o 1, según el plan determinista (con factor 1, el plan tal cual);
   - 10.000 simulaciones de 20 tareas toman menos de 1 s.
 
-### Fase 4 — Aprendizaje y replanificación
+### Fase 4 — Aprendizaje y replanificación ✅ (completada)
 - `aprendizaje.py`: historial por categoría, factor = mediana de real/estimada, con un factor inicial conservador cuando hay pocos datos.
 - `energia.py`: ajuste de E(t) con `scipy.optimize.curve_fit` a partir de autorreportes (escala 1–5).
 - `replanificacion.py`: congela las tareas pasadas o en curso, usa `AddHint` con el plan anterior y penaliza mover tareas.
 - **Aceptación**: replanificar tras un retraso de 1 franja mueve el menor número de tareas posible (test).
+- **Decisiones**:
+  - el factor aprendido exige `min_registros_factor` (3) registros; corrige las duraciones del plan y del riesgo. Sin historial, el 1.25 solo afecta al riesgo;
+  - E(t) se ajusta en su forma lineal (cosenos y senos), anclada a la curva inicial, donde cada hora pesa como un reporte;
+  - replanificar tiene un orden estricto: no perder obligatorias, no perder las demás, mover las menos posibles y, por último, el costo. Lo ya empezado es un hecho aunque pise una clase;
+  - **al replanificar**, si una obligatoria ya no cabe no se devuelve un plan vacío: se planifica el resto y `Plan.avisos` dice cuál quedó fuera y por qué. Es la excepción a `o_i = 1`; al armar el día desde cero se mantiene el `Plan` infactible.
 
 ### Fase 5 — Experimentos
 - `generador_instancias.py`: instancias con semilla fija (5, 10, 15 y 20 tareas; 20–30 por tamaño).

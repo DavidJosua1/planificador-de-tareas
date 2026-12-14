@@ -1,6 +1,7 @@
 """Solver principal: modelo CP-SAT indexado por franja."""
 
 import os
+from collections.abc import Collection
 
 from ortools.sat.python import cp_model
 
@@ -19,8 +20,14 @@ from planificador.solver_edf import resolver_edf
 from planificador.validacion import ResultadoValidacion, analizar
 
 
-class _Modelo:
-    """Variables, restricciones y objetivo de un día."""
+class ModeloCPSAT:
+    """Variables, restricciones y objetivo de un día.
+
+    Las tareas `fijas` (id -> inicio) son hechos, no decisiones: ya empezaron.
+    Están siempre presentes y no se les exige nada, aunque un retraso las haga
+    chocar con un evento o pasar su plazo. Quien las pasa debe haber quitado de
+    los dominios de las demás las franjas que ocupan.
+    """
 
     def __init__(
         self,
@@ -28,8 +35,11 @@ class _Modelo:
         eventos: list[EventoFijo],
         configuracion: Configuracion,
         validacion: ResultadoValidacion,
+        fijas: dict[str, int] | None = None,
     ) -> None:
         self.cp = cp_model.CpModel()
+        self.fijas = fijas or {}
+        self._cota_blanda = 0  # máximo del costo normal de cualquier solución
         self.presente: dict[str, cp_model.IntVar] = {}  # o_i
         self.inicio: dict[str, cp_model.IntVar] = {}  # s_i
         self.y: dict[str, dict[int, cp_model.IntVar]] = {}  # y[i][t]
@@ -61,11 +71,12 @@ class _Modelo:
         i, d = tarea.id, tarea.duracion
         presente = self.cp.new_bool_var(f"presente_{i}")
         self.presente[i] = presente
-        self._objetivo.append(costo_omision(tarea, configuracion) * (1 - presente))
-        if i in validacion.obligatorias:
+        omision = costo_omision(tarea, configuracion)
+        self._objetivo.append(omision * (1 - presente))
+        if i in validacion.obligatorias or i in self.fijas:
             self.cp.add(presente == 1)
 
-        dominio = validacion.dominios[i]
+        dominio = [self.fijas[i]] if i in self.fijas else validacion.dominios[i]
         if not dominio:
             self.cp.add(presente == 0)
             return []
@@ -78,12 +89,13 @@ class _Modelo:
         # Exactamente un inicio si la tarea está presente, ninguno si no.
         self.cp.add(sum(self.y[i].values()) == presente)
         self.cp.add(inicio == sum(t * v for t, v in self.y[i].items())).only_enforce_if(presente)
+        costos = {t: costo_inicio(tarea, t, curva, configuracion) for t in dominio}
+        self._objetivo += [costos[t] * v for t, v in self.y[i].items()]
+        self._cota_blanda += max(omision, *costos.values())
+        if i in self.fijas:
+            return []
         if tarea.plazo_duro and tarea.plazo is not None:
             self.cp.add(inicio + d <= tarea.plazo).only_enforce_if(presente)
-
-        self._objetivo += [
-            costo_inicio(tarea, t, curva, configuracion) * v for t, v in self.y[i].items()
-        ]
         return [
             self.cp.new_optional_fixed_size_interval_var(inicio, d, presente, f"intervalo_{i}")
         ]
@@ -91,6 +103,8 @@ class _Modelo:
     def _agregar_dependencias(self, tareas: list[Tarea]) -> None:
         for tarea in tareas:
             j = tarea.id
+            if j in self.fijas:
+                continue
             for d in dict.fromkeys(tarea.depende_de):
                 self.cp.add_implication(self.presente[j], self.presente[d])
                 if j in self.inicio and d in self.inicio:
@@ -108,6 +122,7 @@ class _Modelo:
             cubren = [
                 v
                 for i, literales in self.y.items()
+                if i not in self.fijas
                 for t, v in literales.items()
                 if t <= franja < t + self._por_id[i].duracion
             ]
@@ -131,6 +146,7 @@ class _Modelo:
                 z = self.cp.new_bool_var(f"seguidas_{f}")
                 self.cp.add(z >= sum(terminan) + sum(empiezan) - 1)
                 self._objetivo.append(costo * z)
+                self._cota_blanda += costo
 
     def _agregar_descanso(
         self, eventos: list[EventoFijo], configuracion: Configuracion
@@ -144,17 +160,23 @@ class _Modelo:
         if not niveles:
             return
         num_franjas = configuracion.num_franjas
-        con_evento = {f for e in eventos for f in range(e.inicio, e.fin)}
+        ocupadas = {f for e in eventos for f in range(e.inicio, e.fin)}
+        ocupadas |= {
+            f
+            for i, s in self.fijas.items()
+            if not es_descanso(self._por_id[i], configuracion)
+            for f in range(s, s + self._por_id[i].duracion)
+        }
         trabajo = []  # 1, 0 o una expresión que vale 0 o 1
         for f in range(num_franjas):
             cubren = [
                 v
                 for i, literales in self.y.items()
-                if not es_descanso(self._por_id[i], configuracion)
+                if i not in self.fijas and not es_descanso(self._por_id[i], configuracion)
                 for t, v in literales.items()
                 if t <= f < t + self._por_id[i].duracion
             ]
-            trabajo.append(1 if f in con_evento else sum(cubren))
+            trabajo.append(1 if f in ocupadas else sum(cubren))
 
         activa = self._franjas_activas(trabajo, configuracion.franjas_descanso)
         for maximo, costo in niveles:
@@ -164,6 +186,41 @@ class _Modelo:
                 exceso = self.cp.new_bool_var(f"exceso_{maximo}_{f}")
                 self.cp.add(exceso >= trabajo[f] + sum(activa[f - maximo : f]) - maximo)
                 self._objetivo.append(costo * exceso)
+                self._cota_blanda += costo
+
+    def priorizar_estabilidad(
+        self, previos: dict[str, int], obligatorias: Collection[str] = ()
+    ) -> None:
+        """Cambia el objetivo para replanificar respecto a los inicios `previos`.
+
+        El orden es estricto: primero no perder `obligatorias`, luego no perder
+        las demás, luego mover las menos posibles y al final el costo normal.
+        Cada nivel pesa más que todo lo que pueden sumar los siguientes. Aquí las
+        obligatorias no son restricción dura: si no caben, el plan sale sin ellas.
+        También sugiere el plan anterior al solver.
+        """
+        mover = self._cota_blanda + 1
+        omitir = mover * (len(self.presente) + 1)
+        opcionales = sum(
+            self._por_id[i].prioridad for i in self.presente if i not in obligatorias
+        )
+        exigir = omitir * (opcionales + 1)
+        for i, presente in self.presente.items():
+            if i in self.fijas:
+                continue
+            peso = exigir if i in obligatorias else omitir
+            self._objetivo.append(peso * self._por_id[i].prioridad * (1 - presente))
+            if i not in previos:
+                continue
+            anterior = previos[i]
+            literales = self.y.get(i, {})
+            self._objetivo.append(mover * (presente - literales.get(anterior, 0)))
+            if anterior in literales:
+                self.cp.add_hint(presente, 1)
+                self.cp.add_hint(self.inicio[i], anterior)
+                for t, v in literales.items():
+                    self.cp.add_hint(v, t == anterior)
+        self.cp.minimize(sum(self._objetivo))
 
     def _franjas_activas(self, trabajo: list, minimo_descanso: int) -> list:
         """Franjas que forman parte de una racha: trabajo o huecos demasiado cortos."""
@@ -182,6 +239,23 @@ class _Modelo:
             self.cp.add(a + sum(pausa[j] for j in range(f - minimo_descanso + 1, f + 1)) >= 1)
             activa.append(a)
         return activa
+
+
+def ejecutar(modelo: ModeloCPSAT, configuracion: Configuracion) -> tuple[int, dict[str, int]]:
+    """Resuelve el modelo. Devuelve el estado de CP-SAT y los inicios elegidos."""
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = configuracion.limite_tiempo_s
+    solver.parameters.num_workers = configuracion.num_trabajadores or os.cpu_count() or 1
+    estado = solver.solve(modelo.cp)
+    if estado == cp_model.MODEL_INVALID:
+        raise RuntimeError(f"Modelo CP-SAT inválido: {modelo.cp.validate()}")
+    if estado not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return estado, {}
+    return estado, {
+        i: solver.value(modelo.inicio[i])
+        for i in modelo.inicio
+        if solver.boolean_value(modelo.presente[i])
+    }
 
 
 def resolver_cpsat(
@@ -204,11 +278,8 @@ def resolver_cpsat(
     if not flujo.factible:
         return Plan(estado="INFEASIBLE", motivo=flujo.explicacion(tareas, configuracion))
 
-    modelo = _Modelo(tareas, eventos, configuracion, validacion)
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = configuracion.limite_tiempo_s
-    solver.parameters.num_workers = configuracion.num_trabajadores or os.cpu_count() or 1
-    estado = solver.solve(modelo.cp)
+    modelo = ModeloCPSAT(tareas, eventos, configuracion, validacion)
+    estado, inicios = ejecutar(modelo, configuracion)
 
     if estado == cp_model.INFEASIBLE:
         return Plan(
@@ -221,14 +292,6 @@ def resolver_cpsat(
             return Plan(estado="UNKNOWN", motivo="No se encontró un plan dentro del tiempo límite")
         respaldo.motivo = "CP-SAT no halló solución a tiempo: plan de respaldo EDF"
         return respaldo
-    if estado not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        raise RuntimeError(f"Modelo CP-SAT inválido: {modelo.cp.validate()}")
-
-    inicios = {
-        i: solver.value(modelo.inicio[i])
-        for i in modelo.inicio
-        if solver.boolean_value(modelo.presente[i])
-    }
     return construir_plan(
         tareas,
         eventos,

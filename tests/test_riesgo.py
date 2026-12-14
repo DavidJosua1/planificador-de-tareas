@@ -109,12 +109,19 @@ def test_tareas_fuera_del_plan() -> None:
     assert simular_riesgo(_plan(tareas, {}), tareas, []) == {"hoy": 0.0}
 
 
-def test_el_dia_pequeno_tiene_tareas_en_riesgo() -> None:
+def test_el_margen_sube_las_probabilidades_del_dia_pequeno() -> None:
     dia = cargar_dia("datos/ejemplos/dia_pequeno.json")
-    plan = resolver_cpsat(dia.tareas, dia.eventos, dia.configuracion)
-    riesgo = simular_riesgo(plan, dia.tareas, dia.eventos, dia.configuracion)
-    assert set(riesgo) == {"informe", "subir", "estudiar", "lectura"}
-    assert all(0 < p < 0.6 for p in riesgo.values()), riesgo
+    riesgos = []
+    for w_margen in (0, dia.configuracion.w_margen):
+        conf = dia.configuracion.model_copy(update={"w_margen": w_margen})
+        plan = resolver_cpsat(dia.tareas, dia.eventos, conf)
+        riesgos.append(simular_riesgo(plan, dia.tareas, dia.eventos, conf))
+    sin, con = riesgos
+    assert set(con) == {"informe", "subir", "estudiar", "lectura"}
+    assert all(con[i] >= sin[i] - 0.01 for i in con), (sin, con)  # ruido de Monte Carlo
+    assert con["informe"] > 0.9 and con["lectura"] > 0.9
+    # Sigue en riesgo: antes de la clase no cabe y arrastra el retraso previo.
+    assert con["estudiar"] < 0.2
 
 
 def test_es_reproducible_con_la_misma_semilla() -> None:

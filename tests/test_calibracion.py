@@ -52,6 +52,19 @@ def test_pesada_de_hoy_va_cerca_del_pico_en_un_dia_libre() -> None:
     assert _energia_media(conf, inicio, 3) > mejor - 0.02
 
 
+def test_el_margen_adelanta_una_tarea_que_vence_pronto() -> None:
+    """La energía pide las 08:00, pero con plazo a las 09:30 conviene empezar antes."""
+    informe = tarea("informe", 3, energia="alta", plazo=7)
+    con = resolver_cpsat([informe], [], Configuracion())
+    sin = resolver_cpsat([informe], [], Configuracion(w_margen=0))
+    assert inicios_de(con)["informe"] < inicios_de(sin)["informe"]
+
+
+def test_una_tarea_vencida_no_se_omite() -> None:
+    vencida = tarea("vencida", 2, prioridad=1, plazo=0)
+    assert resolver_cpsat([vencida], [], Configuracion()).omitidas == {}
+
+
 def test_en_el_dia_de_ejemplo_el_informe_sale_del_valle() -> None:
     dia = cargar_dia("datos/ejemplos/dia_universitario.json")
     plan = resolver_cpsat(dia.tareas, dia.eventos, dia.configuracion)

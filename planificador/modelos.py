@@ -45,6 +45,8 @@ class Tarea(ModeloBase):
     obligatoria: bool = False
     # Cada ventana es [inicio, fin): la tarea debe caber entera dentro de una.
     ventanas: Annotated[list[tuple[Franja, Franja]], Field(min_length=1)] | None = None
+    # La duración ya incluye el factor aprendido: el margen no lo vuelve a aplicar.
+    duracion_corregida: bool = False
 
     @model_validator(mode="after")
     def _revisar_ventanas(self) -> "Tarea":
@@ -96,6 +98,7 @@ class Configuracion(ModeloBase):
     w_descanso: Peso = 0.2
     w_descanso_fuerte: Peso = 1.0
     w_omitir: Peso = 50.0
+    w_margen: Peso = 3.0
     energia: ParametrosEnergia = Field(default_factory=ParametrosEnergia)
     max_franjas_sin_descanso: Annotated[int, Field(ge=1)] = 4  # 2 h: penaliza leve
     max_franjas_sin_descanso_fuerte: Annotated[int, Field(ge=1)] = 6  # 3 h: penaliza fuerte
@@ -108,6 +111,8 @@ class Configuracion(ModeloBase):
     # Falacia de planificación: mediana de real / estimada que se supone para una
     # categoría sin historial. 1 significa estimar sin sesgo.
     factor_sesgo_inicial: Annotated[float, Field(gt=0)] = 1.25
+    # Registros de una categoría para confiar en su factor aprendido.
+    min_registros_factor: Annotated[int, Field(ge=1)] = 3
     limite_tiempo_s: Annotated[float, Field(gt=0)] = 1.0
     num_trabajadores: Annotated[int, Field(ge=1)] | None = None  # None: según los núcleos
 
@@ -126,6 +131,7 @@ class Plan(ModeloBase):
     estado: EstadoPlan
     asignaciones: list[Asignacion] = Field(default_factory=list)
     omitidas: dict[str, str] = Field(default_factory=dict)  # id de tarea -> motivo
+    avisos: list[str] = Field(default_factory=list)  # el plan existe, pero hay que saberlo
     motivo: str | None = None
     costo: int | None = None  # valor del objetivo, en centésimas
 

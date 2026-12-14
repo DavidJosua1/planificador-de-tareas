@@ -8,7 +8,10 @@ from planificador.objetivo import (
     contar_pares_pesados,
     costo_descanso,
     costo_inicio,
+    costo_omision,
     costo_plan,
+    duracion_pesimista,
+    falta_de_margen,
     franjas_de_trabajo,
     urgencia,
 )
@@ -30,6 +33,34 @@ def test_costo_de_inicio() -> None:
     t = tarea("a", 2, prioridad=4, energia="alta", plazo=10)
     # (0.3 * 4/5 + 0.2 * 1) * 5/10 + 3.0 * (0.4 de déficit / 0.9 requerido) = 1.55
     assert costo_inicio(t, 5, [0.5] * 11, DIA) == 155
+
+
+def test_duracion_pesimista_es_el_percentil_90() -> None:
+    conf = Configuracion()
+    # 4 · 1.25 · exp(1.2816 · 0.3) = 7.34 franjas
+    assert duracion_pesimista(tarea("a", 4), conf) == pytest.approx(7.344, abs=1e-3)
+    corregida = tarea("a", 4, duracion_corregida=True)  # ya incluye su factor
+    assert duracion_pesimista(corregida, conf) == pytest.approx(7.344 / 1.25, abs=1e-3)
+
+
+@pytest.mark.parametrize(("inicio", "esperada"), [(0, 0), (2, 0), (6, 3.344 / 7.344), (10, 1)])
+def test_falta_de_margen(inicio: int, esperada: float) -> None:
+    t = tarea("a", 4, plazo=10)
+    assert falta_de_margen(t, inicio, Configuracion()) == pytest.approx(esperada, abs=1e-3)
+    assert falta_de_margen(tarea("b", 4), inicio, Configuracion()) == 0
+
+
+def test_sin_varianza_ni_sesgo_solo_penaliza_llegar_tarde() -> None:
+    conf = Configuracion(sigma_duracion=0, factor_sesgo_inicial=1)
+    t = tarea("a", 4, plazo=10)
+    assert falta_de_margen(t, 6, conf) == 0
+    assert falta_de_margen(t, 7, conf) == pytest.approx(0.25)
+
+
+def test_omitir_una_tarea_de_hoy_tambien_paga_el_margen() -> None:
+    conf = Configuracion()
+    assert costo_omision(tarea("a", plazo=0), conf) == costo_omision(tarea("b"), conf) + 300
+    assert costo_omision(tarea("c", plazo=200), conf) == costo_omision(tarea("b"), conf)
 
 
 def test_pares_pesados_solo_cuenta_tareas_altas_pegadas() -> None:

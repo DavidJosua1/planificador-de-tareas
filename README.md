@@ -29,6 +29,6 @@ python -c "from planificador.modelos import cargar_dia; from planificador.solver
 - [x] Fase 2: solver CP-SAT, respaldo EDF y curva de energía
 - [x] Fase 2B: algoritmos del curso (SIS214)
 - [x] Fase 3: métricas y riesgo
-- [ ] Fase 4: aprendizaje y replanificación
+- [x] Fase 4: aprendizaje y replanificación
 - [ ] Fase 5: experimentos
 - [ ] Fase 6: interfaz
