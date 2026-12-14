@@ -69,6 +69,8 @@ planificador/
 ├── planificador/
 │   ├── __init__.py
 │   ├── __main__.py             # comando: planifica un día desde un JSON
+│   ├── ejecucion.py            # ejecuta cualquier solver; define el predeterminado (CP-SAT)
+│   ├── presentacion.py         # tablas y gráficos de la interfaz, sin Streamlit
 │   ├── modelos.py              # Tarea, EventoFijo, Configuracion, Plan (pydantic)
 │   ├── tiempo.py               # conversión hora <-> franja
 │   ├── validacion.py           # DFS de ciclos, orden topológico, ruta crítica, poda de dominios
@@ -103,7 +105,8 @@ planificador/
 │   ├── graficos.py
 │   └── resultados/             # CSV, gráficos, RESUMEN.md, entorno.json y tests.txt
 ├── EVIDENCIA.md                # comandos, temas del curso y guion de demostración
-└── app.py                      # interfaz Streamlit (fase 6)
+├── .streamlit/config.toml      # sin telemetría ni pregunta de correo
+└── app.py                      # interfaz Streamlit: solo widgets y estado
 ```
 
 ## Convenciones del dominio
@@ -287,13 +290,19 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
   - `crecimiento` y `ablacion` guardan el avance tras cada instancia y lo retoman; `--reiniciar` lo descarta, y si el código cambió se niegan a mezclar resultados;
   - `experimentos/__init__.py` limita OpenBLAS a un hilo, que reservaba cerca de 1 GB.
 
-### Fase 6 — Interfaz
+### Fase 6 — Interfaz ✅ (completada)
 - `app.py` en Streamlit:
   - cargar o crear tareas y eventos fijos,
   - mostrar el plan como línea de tiempo,
   - marcar las tareas en riesgo con su probabilidad,
   - explicar las tareas que no cupieron.
 - **Aceptación**: flujo completo desde ingresar las tareas hasta ver el plan con su riesgo, funcionando en local.
+- **Decisiones**:
+  - gráficos con Altair (viene con Streamlit). El Gantt y E(t) son dos gráficos alineados: Streamlit recortaba el `vconcat`;
+  - "en riesgo" es una probabilidad menor que 80 % (ajustable en la barra lateral);
+  - los solvers del curso se limitan a días de 10 tareas y, en la interfaz, a 200 000 nodos (editable); las corridas cortadas se marcan. La consola conserva 1 000 000;
+  - el día se edita con el mismo formato de los JSON, lo valida `Dia` y se puede descargar;
+  - el flujo máximo explica un día infactible, no una omitida: las opcionales quedan fuera por tope, plazo duro, dependencia, horario o falta de espacio.
 
 ## Comandos
 

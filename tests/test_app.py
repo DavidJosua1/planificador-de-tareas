@@ -1,0 +1,137 @@
+"""La interfaz de `app.py`, ejecutada sin navegador con `AppTest`."""
+
+from datetime import time
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from planificador import presentacion as vista
+
+RAIZ = Path(__file__).parent.parent
+EJEMPLOS = sorted(r.name for r in (RAIZ / "datos" / "ejemplos").glob("*.json"))
+
+
+@pytest.fixture
+def app() -> AppTest:
+    return AppTest.from_file(str(RAIZ / "app.py"), default_timeout=120).run()
+
+
+def tabla(app: AppTest, columna: str):
+    """La tabla que tiene esa columna, o None."""
+    return next((d.value for d in app.dataframe if columna in d.value.columns), None)
+
+
+def pulsar(app: AppTest, etiqueta: str) -> AppTest:
+    return next(b for b in app.button if b.label == etiqueta).click().run()
+
+
+def agregar_tarea(app: AppTest, nombre: str, **valores) -> AppTest:
+    p = f"tarea_{app.session_state['version']}"
+    app.text_input(key=f"{p}_nombre").set_value(nombre)
+    for campo, valor in valores.items():
+        clave = f"{p}_{campo}"
+        if campo.startswith("con_") or campo in ("duro", "obligatoria"):
+            app.checkbox(key=clave).set_value(valor)
+        elif campo == "hora":
+            app.time_input(key=clave).set_value(valor)
+        elif campo == "horas":
+            app.number_input(key=clave).set_value(valor)
+    return pulsar(app, "Agregar tarea")
+
+
+def agregar_evento(app: AppTest, nombre: str, inicio: time, fin: time) -> AppTest:
+    p = f"evento_{app.session_state['version']}"
+    app.text_input(key=f"{p}_nombre").set_value(nombre)
+    app.time_input(key=f"{p}_inicio").set_value(inicio)
+    app.time_input(key=f"{p}_fin").set_value(fin)
+    return pulsar(app, "Agregar evento")
+
+
+def test_arranca_con_cpsat_y_el_dia_universitario(app: AppTest) -> None:
+    assert not app.exception
+    assert app.selectbox(key="solver").value == "cpsat"
+    assert app.selectbox(key="origen").value == "dia_universitario.json"
+    assert len(tabla(app, "Duración (h)")) == 10
+    assert len(app.get("download_button")) == 1
+
+
+@pytest.mark.parametrize("ejemplo", [e for e in EJEMPLOS if "infactible" not in e])
+def test_cada_ejemplo_muestra_plan_riesgo_y_omitidas(app: AppTest, ejemplo: str) -> None:
+    app.selectbox(key="origen").set_value(ejemplo).run()
+    app.button(key="planificar").click().run()
+    assert not app.exception
+    assert app.caption[0].value.startswith("CP-SAT · OPTIMAL")
+    assert list(tabla(app, "Probabilidad").columns) == ["Tarea", "Vence", "Probabilidad", "Estado"]
+    subtitulos = [s.value for s in app.subheader]
+    assert "Tareas que quedaron fuera" in subtitulos
+
+
+def test_el_dia_infactible_se_explica_con_el_flujo_maximo(app: AppTest) -> None:
+    app.selectbox(key="origen").set_value("dia_infactible.json").run()
+    app.button(key="planificar").click().run()
+    assert not app.exception
+    assert "Causa: flujo máximo" in app.error[0].value
+    assert "Faltan 2 franjas (1 h)" in app.error[0].value
+    assert tabla(app, "Probabilidad") is None
+
+
+def test_flujo_completo_desde_un_dia_vacio(app: AppTest) -> None:
+    app.selectbox(key="origen").set_value("Día nuevo (vacío)").run()
+    agregar_evento(app, "Clase de Cálculo", time(8, 0), time(10, 0))
+    # Vence a las 07:00 y, con el sesgo, lo normal es que tarde más de una hora.
+    agregar_tarea(app, "Informe", con_plazo=True, hora=time(7, 0), duro=True)
+    assert not app.exception
+    assert len(tabla(app, "Duración (h)")) == 1
+    assert len(tabla(app, "Clase o evento")) == 1
+
+    app.button(key="planificar").click().run()
+    assert not app.exception
+    riesgo = tabla(app, "Probabilidad")
+    assert list(riesgo["Estado"]) == [vista.EN_RIESGO]
+    assert any("en riesgo" in w.value for w in app.warning)
+
+
+def test_los_errores_del_formulario_no_cambian_el_dia(app: AppTest) -> None:
+    agregar_evento(app, "Choca", time(9, 0), time(11, 0))
+    assert "se solapan" in app.error[0].value
+    assert len(tabla(app, "Clase o evento")) == 3
+    agregar_tarea(app, "")
+    assert any("necesita un nombre" in e.value for e in app.error)
+    assert len(tabla(app, "Duración (h)")) == 10
+
+
+def test_quitar_una_tarea_descarta_el_plan_anterior(app: AppTest) -> None:
+    app.button(key="planificar").click().run()
+    assert tabla(app, "Probabilidad") is not None
+    version = app.session_state["version"]
+    app.selectbox(key=f"quitar_tarea_{version}").set_value("ordenar").run()
+    app.button(key="boton_quitar_tarea").click().run()
+    assert not app.exception
+    assert len(tabla(app, "Duración (h)")) == 9
+    assert tabla(app, "Probabilidad") is None
+
+
+def test_cambiar_de_solver_descarta_el_plan_anterior(app: AppTest) -> None:
+    app.button(key="planificar").click().run()
+    app.selectbox(key="solver").set_value("edf").run()
+    assert tabla(app, "Probabilidad") is None
+
+
+def test_un_solver_del_curso_no_se_ejecuta_con_demasiadas_tareas(app: AppTest) -> None:
+    agregar_tarea(app, "La undécima")
+    app.selectbox(key="solver").set_value("backtracking").run()
+    app.button(key="planificar").click().run()
+    assert "hasta 10 tareas" in app.error[0].value
+    assert any("La comparación se limita a 10" in i.value for i in app.info)
+
+
+def test_la_comparacion_marca_las_corridas_cortadas(app: AppTest) -> None:
+    assert app.number_input(key="limite_nodos").value == 200_000
+    app.number_input(key="limite_nodos").set_value(1000).run()
+    app.button(key="comparar").click().run()
+    assert not app.exception
+    filas = tabla(app, "Corrida")
+    assert len(filas) == 5
+    assert list(filas["Corrida"]).count(vista.CORTADA_POR_NODOS) == 3
+    assert any("CORTADAS a los 1000 nodos" in w.value for w in app.warning)

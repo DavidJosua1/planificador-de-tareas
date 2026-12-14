@@ -30,6 +30,16 @@ las tareas que quedaron fuera con su motivo y el tiempo del solver. `--solver`
 admite `cpsat` (por defecto), `edf`, `backtracking`, `branch_and_bound` y
 `las_vegas`.
 
+## Interfaz
+
+```powershell
+streamlit run app.py
+```
+
+Carga un día de `datos/ejemplos` o créalo desde cero, mira el plan como línea de
+tiempo con la curva de energía, el riesgo de cada plazo y las tareas que no
+cupieron, y compara los cinco solvers. CP-SAT es el predeterminado.
+
 ## Experimentos
 
 Los hallazgos están en `experimentos/resultados/RESUMEN.md`, y todos los comandos,
@@ -57,4 +67,4 @@ no toca los resultados reales.
 - [x] Fase 3: métricas y riesgo
 - [x] Fase 4: aprendizaje y replanificación
 - [x] Fase 5: experimentos
-- [ ] Fase 6: interfaz
+- [x] Fase 6: interfaz

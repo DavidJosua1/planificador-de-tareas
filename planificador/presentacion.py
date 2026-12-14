@@ -1,0 +1,519 @@
+"""Lo que muestra la interfaz, sin Streamlit: día editable, tablas y gráficos.
+
+El día se guarda como un diccionario con el mismo formato que los JSON de
+`datos/ejemplos` (plazos en ISO y horas de eventos como "HH:MM"). Así lo valida
+`Dia`, igual que en la consola, y se puede descargar y volver a cargar tal cual.
+
+Complejidad temporal: todo es lineal en el número de tareas, eventos y franjas,
+salvo `comparar_solvers`, que cuesta lo que cuesten los cinco solvers.
+"""
+
+import json
+import re
+import unicodedata
+from collections.abc import Collection, Mapping
+from datetime import date, datetime, time
+from typing import Any
+
+import altair as alt
+from pydantic import ValidationError
+
+from planificador.algoritmos_curso.flujo_maximo import comprobar_factibilidad
+from planificador.ejecucion import SOLVERS, Ejecucion, resolver_dia
+from planificador.energia import curva_energia
+from planificador.modelos import Configuracion, Dia, Plan
+from planificador.objetivo import prioridad_omitida
+from planificador.tiempo import (
+    MINUTOS_POR_FRANJA,
+    franja_a_fecha_hora,
+    franja_a_hora,
+    franja_a_horas_decimales,
+    hora_a_franja,
+)
+from planificador.validacion import analizar, revisar_referencias
+
+Datos = dict[str, Any]
+Filas = list[dict[str, Any]]
+
+MAX_TAREAS_CURSO = 10  # los solvers del curso son para días pequeños
+LIMITE_NODOS_COMPARACION = 200_000
+UMBRAL_RIESGO = 0.8
+
+NOMBRES_SOLVER = {
+    "cpsat": "CP-SAT",
+    "edf": "EDF (voraz)",
+    "backtracking": "Backtracking",
+    "branch_and_bound": "Ramificación y poda",
+    "las_vegas": "Las Vegas",
+}
+
+EN_RIESGO = "⚠ En riesgo"
+A_TIEMPO = "✓ A tiempo"
+FUERA_DEL_PLAN = "✕ Fuera del plan"
+CORTADA_POR_NODOS = "⚠ CORTADA por límite de nodos"
+CORTADA_POR_TIEMPO = "⚠ Cortada por tiempo"
+COMPLETA = "Completa"
+
+# Un solo tono de claro a oscuro (energía ordinal); en tema oscuro se invierte
+# para que lo más alto siga siendo lo que más resalta.
+_TIPOS = ["baja", "media", "alta", "clase fija"]
+_COLORES = {
+    False: ["#84b9f3", "#257de0", "#0f4a96", "#b5b5b5"],
+    True: ["#1757ac", "#338ced", "#9dc8f7", "#6b6b6b"],
+}
+_COLOR_CURVA = {False: "#f47230", True: "#e76624"}
+_FILA_DE_EVENTOS = "Clases y eventos"
+_ANCHO_ETIQUETAS = 220  # igual en los dos gráficos para que las horas coincidan
+
+
+# --- El día editable ---------------------------------------------------------
+
+
+def dia_vacio(fecha: date) -> Datos:
+    """Un día sin tareas ni eventos."""
+    return {"fecha": fecha.isoformat(), "eventos": [], "tareas": []}
+
+
+def mensaje_de_error(error: Exception) -> str:
+    """El motivo de un error de validación, sin la traza de pydantic."""
+    if not isinstance(error, ValidationError):
+        return str(error)
+    mensajes = []
+    for detalle in error.errors():
+        lugar = ".".join(str(parte) for parte in detalle["loc"])
+        mensaje = detalle["msg"].removeprefix("Value error, ")
+        mensajes.append(f"{lugar}: {mensaje}" if lugar else mensaje)
+    return "; ".join(mensajes)
+
+
+def validar(datos: Datos) -> Dia:
+    """El día que describen los datos. Lanza ValueError con un mensaje legible."""
+    try:
+        dia = Dia.model_validate(datos)
+    except ValueError as error:
+        raise ValueError(mensaje_de_error(error)) from error
+    errores = revisar_referencias(dia.tareas, dia.eventos)
+    if errores:
+        raise ValueError("; ".join(errores))
+    return dia
+
+
+def a_json(datos: Datos) -> str:
+    """El día en el formato de `datos/ejemplos`, para descargarlo."""
+    return json.dumps(datos, ensure_ascii=False, indent=2) + "\n"
+
+
+def nuevo_id(nombre: str, existentes: Collection[str], respaldo: str = "tarea") -> str:
+    """Un id legible y sin tildes a partir del nombre, que no esté repetido."""
+    sin_tildes = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode()
+    base = re.sub(r"[^a-z0-9]+", "-", sin_tildes.lower()).strip("-") or respaldo
+    candidato, n = base, 2
+    while candidato in existentes:
+        candidato, n = f"{base}-{n}", n + 1
+    return candidato
+
+
+def _ids(datos: Datos, lista: str) -> set[str]:
+    return {elemento["id"] for elemento in datos.get(lista, [])}
+
+
+def _inicio_del_dia(datos: Datos) -> time:
+    return Configuracion.model_validate(datos.get("configuracion", {})).inicio_dia
+
+
+def agregar_tarea(
+    datos: Datos,
+    nombre: str,
+    horas: float,
+    prioridad: int = 3,
+    energia: str = "media",
+    categoria: str = "general",
+    plazo: datetime | None = None,
+    plazo_duro: bool = False,
+    obligatoria: bool = False,
+    depende_de: list[str] | None = None,
+    ventana: tuple[time, time] | None = None,
+) -> Datos:
+    """Copia de los datos con una tarea más. La duración se redondea a franjas."""
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("la tarea necesita un nombre")
+    tarea: dict[str, Any] = {
+        "id": nuevo_id(nombre, _ids(datos, "tareas")),
+        "nombre": nombre,
+        "duracion": round(horas * 60 / MINUTOS_POR_FRANJA),
+        "prioridad": prioridad,
+        "energia": energia,
+        "categoria": categoria.strip() or "general",
+    }
+    if plazo is not None:
+        tarea["plazo"] = plazo.isoformat(timespec="minutes")
+        tarea["plazo_duro"] = plazo_duro
+    if obligatoria:
+        tarea["obligatoria"] = True
+    if depende_de:
+        tarea["depende_de"] = list(depende_de)
+    if ventana is not None:
+        inicio_dia = _inicio_del_dia(datos)
+        desde = max(0, hora_a_franja(ventana[0], inicio_dia, "arriba"))
+        hasta = hora_a_franja(ventana[1], inicio_dia, "abajo")
+        if hasta <= desde:
+            raise ValueError("el horario permitido debe terminar después de empezar")
+        tarea["ventanas"] = [[desde, hasta]]
+    nuevos = {**datos, "tareas": [*datos.get("tareas", []), tarea]}
+    validar(nuevos)
+    return nuevos
+
+
+def agregar_evento(datos: Datos, nombre: str, inicio: time, fin: time) -> Datos:
+    """Copia de los datos con una clase o evento más."""
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("el evento necesita un nombre")
+    inicio_dia = _inicio_del_dia(datos)
+    if hora_a_franja(inicio, inicio_dia) < 0:
+        raise ValueError(f"el día empieza a las {inicio_dia:%H:%M}")
+    if fin <= inicio:
+        raise ValueError("el evento debe terminar después de empezar")
+    evento = {
+        "id": nuevo_id(nombre, _ids(datos, "eventos"), respaldo="evento"),
+        "nombre": nombre,
+        "inicio": f"{inicio:%H:%M}",
+        "fin": f"{fin:%H:%M}",
+    }
+    nuevos = {**datos, "eventos": [*datos.get("eventos", []), evento]}
+    validar(nuevos)
+    return nuevos
+
+
+def quitar_tarea(datos: Datos, id_tarea: str) -> Datos:
+    """Copia sin la tarea; las que dependían de ella dejan de hacerlo."""
+    tareas = []
+    for tarea in datos.get("tareas", []):
+        if tarea["id"] == id_tarea:
+            continue
+        if id_tarea in tarea.get("depende_de", []):
+            tarea = {**tarea, "depende_de": [d for d in tarea["depende_de"] if d != id_tarea]}
+        tareas.append(tarea)
+    return {**datos, "tareas": tareas}
+
+
+def quitar_evento(datos: Datos, id_evento: str) -> Datos:
+    """Copia sin el evento."""
+    return {**datos, "eventos": [e for e in datos.get("eventos", []) if e["id"] != id_evento]}
+
+
+# --- Tablas ------------------------------------------------------------------
+
+
+def _hora(franja: int, configuracion: Configuracion) -> str:
+    return franja_a_hora(franja, configuracion.inicio_dia).strftime("%H:%M")
+
+
+def _horario(inicio: int, fin: int, configuracion: Configuracion) -> str:
+    return f"{_hora(inicio, configuracion)}-{_hora(fin, configuracion)}"
+
+
+def tabla_de_tareas(datos: Datos) -> Filas:
+    """Las tareas como se escribieron (el plazo sin redondear a franjas)."""
+    dia = validar(datos)
+    nombres = {t.id: t.nombre for t in dia.tareas}
+    filas = []
+    for tarea, escrita in zip(dia.tareas, datos.get("tareas", [])):
+        plazo = escrita.get("plazo")
+        if isinstance(plazo, str):
+            vence = datetime.fromisoformat(plazo).strftime("%d/%m %H:%M")
+        elif tarea.plazo is not None:
+            vence = franja_a_fecha_hora(
+                tarea.plazo, dia.fecha, dia.configuracion.inicio_dia
+            ).strftime("%d/%m %H:%M")
+        else:
+            vence = ""
+        filas.append(
+            {
+                "Tarea": tarea.nombre,
+                "Duración (h)": tarea.duracion * MINUTOS_POR_FRANJA / 60,
+                "Prioridad": tarea.prioridad,
+                "Energía": tarea.energia,
+                "Categoría": tarea.categoria,
+                "Plazo": f"{vence} (duro)" if vence and tarea.plazo_duro else vence,
+                "Obligatoria": "sí" if tarea.obligatoria else "no",
+                "Depende de": ", ".join(nombres[d] for d in tarea.depende_de),
+                "Horario permitido": ", ".join(
+                    _horario(a, b, dia.configuracion) for a, b in tarea.ventanas or []
+                ),
+            }
+        )
+    return filas
+
+
+def tabla_de_eventos(dia: Dia) -> Filas:
+    """Las clases y eventos fijos en orden de hora."""
+    return [
+        {
+            "Clase o evento": e.nombre,
+            "Inicio": _hora(e.inicio, dia.configuracion),
+            "Fin": _hora(e.fin, dia.configuracion),
+        }
+        for e in sorted(dia.eventos, key=lambda e: e.inicio)
+    ]
+
+
+def filas_de_riesgo(
+    dia: Dia, plan: Plan, riesgo: Mapping[str, float], umbral: float = UMBRAL_RIESGO
+) -> Filas:
+    """Probabilidad de cada plazo, de la más comprometida a la más segura."""
+    por_id = {t.id: t for t in dia.tareas}
+    en_el_plan = {a.id_tarea for a in plan.asignaciones}
+    filas = []
+    for i, probabilidad in sorted(riesgo.items(), key=lambda par: (par[1], par[0])):
+        if i not in en_el_plan:
+            estado = FUERA_DEL_PLAN
+        else:
+            estado = EN_RIESGO if probabilidad < umbral else A_TIEMPO
+        vence = franja_a_fecha_hora(por_id[i].plazo, dia.fecha, dia.configuracion.inicio_dia)
+        filas.append(
+            {
+                "Tarea": por_id[i].nombre,
+                "Vence": vence.strftime("%d/%m %H:%M"),
+                "Probabilidad": probabilidad,
+                "Estado": estado,
+            }
+        )
+    return filas
+
+
+def causa_de_omision(motivo: str) -> str:
+    """Resume en una palabra o dos el motivo que dio el solver."""
+    for fragmento, causa in (
+        ("tope de", "Tope de trabajo seguido"),
+        ("antes de su plazo", "Plazo"),
+        ("depende", "Dependencia"),
+        ("ventanas", "Horario"),
+        ("eventos fijos", "Horario"),
+        ("el día solo tiene", "Horario"),
+    ):
+        if fragmento in motivo:
+            return causa
+    return "Falta de espacio"
+
+
+def filas_de_omitidas(dia: Dia, plan: Plan) -> Filas:
+    """Las tareas que quedaron fuera, con su causa y el motivo completo."""
+    nombres = {t.id: t.nombre for t in dia.tareas}
+    return [
+        {"Tarea": nombres[i], "Causa": causa_de_omision(motivo), "Motivo": motivo}
+        for i, motivo in plan.omitidas.items()
+    ]
+
+
+def explicacion_de_flujo(dia: Dia) -> str | None:
+    """El corte mínimo, si el flujo máximo demuestra que las obligatorias no caben."""
+    validacion = analizar(dia.tareas, dia.eventos, dia.configuracion)
+    if not validacion.es_valido:
+        return None
+    flujo = comprobar_factibilidad(dia.tareas, dia.eventos, dia.configuracion, validacion)
+    return flujo.explicacion(dia.tareas, dia.configuracion)
+
+
+# --- Los cinco solvers -------------------------------------------------------
+
+
+def comparar_solvers(dia: Dia, limite_nodos: int = LIMITE_NODOS_COMPARACION) -> list[Ejecucion]:
+    """Resuelve el mismo día con los cinco solvers. Solo para días pequeños."""
+    if len(dia.tareas) > MAX_TAREAS_CURSO:
+        raise ValueError(
+            f"los solvers del curso son para días de hasta {MAX_TAREAS_CURSO} tareas"
+        )
+    return [resolver_dia(dia, solver, limite_nodos) for solver in SOLVERS]
+
+
+def como_termino(ejecucion: Ejecucion) -> str:
+    """Si la corrida llegó al final o la cortó un límite."""
+    if ejecucion.cortada_por_nodos:
+        return CORTADA_POR_NODOS
+    if ejecucion.solver == "cpsat" and ejecucion.plan.estado == "FEASIBLE":
+        return CORTADA_POR_TIEMPO
+    return COMPLETA
+
+
+def filas_de_comparacion(dia: Dia, ejecuciones: list[Ejecucion]) -> Filas:
+    """Una fila por solver. Las celdas sin dato se muestran como "—"."""
+
+    def texto(valor: int | None) -> str:
+        return "—" if valor is None else f"{valor:,}".replace(",", " ")
+
+    filas = []
+    for e in ejecuciones:
+        hay_plan = e.plan.estado in ("OPTIMAL", "FEASIBLE")
+        inicios = {a.id_tarea: a.inicio for a in e.plan.asignaciones}
+        filas.append(
+            {
+                "Solver": NOMBRES_SOLVER[e.solver],
+                "Corrida": como_termino(e),
+                "Estado": e.plan.estado,
+                "Tiempo (s)": round(e.segundos, 3),
+                "Nodos": texto(e.nodos),
+                "Reinicios": texto(e.reinicios),
+                "Prioridad omitida": texto(
+                    prioridad_omitida(dia.tareas, inicios) if hay_plan else None
+                ),
+                "Costo": texto(e.plan.costo),
+                "Tareas fuera": texto(len(e.plan.omitidas) if hay_plan else None),
+            }
+        )
+    return filas
+
+
+# --- Gráficos ----------------------------------------------------------------
+
+
+def filas_del_gantt(
+    dia: Dia, plan: Plan, riesgo: Mapping[str, float] | None = None
+) -> Filas:
+    """Una barra por clase y por tarea asignada, en orden de hora.
+
+    Los eventos comparten la primera fila; cada tarea tiene la suya.
+    """
+    riesgo = riesgo or {}
+    c = dia.configuracion
+    por_id = {t.id: t for t in dia.tareas}
+    repetidos = {n for n in (t.nombre for t in dia.tareas)
+                 if sum(t.nombre == n for t in dia.tareas) > 1 or n == _FILA_DE_EVENTOS}
+
+    def barra(fila: str, nombre: str, inicio: int, fin: int, tipo: str, **mas: str) -> dict:
+        return {
+            "fila": fila,
+            "nombre": nombre,
+            "inicio": franja_a_horas_decimales(inicio, c.inicio_dia),
+            "fin": franja_a_horas_decimales(fin, c.inicio_dia),
+            "horario": _horario(inicio, fin, c),
+            "tipo": tipo,
+            "prioridad": mas.get("prioridad", "—"),
+            "probabilidad": mas.get("probabilidad", "—"),
+        }
+
+    filas = [
+        barra(_FILA_DE_EVENTOS, e.nombre, e.inicio, e.fin, "clase fija")
+        for e in sorted(dia.eventos, key=lambda e: e.inicio)
+    ]
+    for a in sorted(plan.asignaciones, key=lambda a: a.inicio):
+        tarea = por_id[a.id_tarea]
+        fila = f"{tarea.nombre} ({tarea.id})" if tarea.nombre in repetidos else tarea.nombre
+        probabilidad = f"{100 * riesgo[tarea.id]:.0f} %" if tarea.id in riesgo else "—"
+        filas.append(
+            barra(
+                fila,
+                tarea.nombre,
+                a.inicio,
+                a.fin,
+                tarea.energia,
+                prioridad=str(tarea.prioridad),
+                probabilidad=probabilidad,
+            )
+        )
+    return filas
+
+
+def puntos_de_energia(configuracion: Configuracion) -> Filas:
+    """E(t) franja por franja: el mismo valor que usa el solver."""
+    return [
+        {
+            "hora": franja_a_horas_decimales(f, configuracion.inicio_dia),
+            "hasta": franja_a_horas_decimales(f + 1, configuracion.inicio_dia),
+            "horario": _horario(f, f + 1, configuracion),
+            "energia": round(valor, 3),
+        }
+        for f, valor in enumerate(curva_energia(configuracion))
+    ]
+
+
+def graficos_del_plan(
+    dia: Dia, plan: Plan, riesgo: Mapping[str, float] | None = None, oscuro: bool = False
+) -> tuple[alt.Chart, alt.LayerChart]:
+    """Línea de tiempo coloreada por energía requerida y la curva E(t) para ponerle debajo.
+
+    Son dos gráficos porque Streamlit recorta los concatenados al ajustarlos al
+    ancho. Se alinean con el mismo eje de horas y el mismo margen izquierdo.
+    """
+    c = dia.configuracion
+    barras = filas_del_gantt(dia, plan, riesgo)
+    energia = puntos_de_energia(c)
+
+    desde = franja_a_horas_decimales(0, c.inicio_dia)
+    hasta = max(
+        [franja_a_horas_decimales(c.num_franjas, c.inicio_dia), *(b["fin"] for b in barras)]
+    )
+    escala_horas = alt.Scale(domain=[desde, hasta], nice=False, zero=False)
+    horas = alt.Axis(
+        values=list(range(int(-(-desde // 1)), int(hasta) + 1)),
+        labelExpr=(
+            "format(floor(datum.value) % 24, '02') + ':' + "
+            "format(floor((datum.value % 1) * 60), '02')"
+        ),
+        title=None,
+        labelOverlap=True,
+        grid=True,
+    )
+
+    def eje_y(**mas: Any) -> alt.Axis:
+        return alt.Axis(
+            minExtent=_ANCHO_ETIQUETAS, maxExtent=_ANCHO_ETIQUETAS, labelLimit=210, **mas
+        )
+
+    orden = list(dict.fromkeys(b["fila"] for b in barras))
+    gantt = (
+        alt.Chart(alt.Data(values=barras))
+        .mark_bar(cornerRadius=4)
+        .encode(
+            x=alt.X("inicio:Q", scale=escala_horas, axis=horas),
+            x2="fin:Q",
+            y=alt.Y(
+                "fila:N",
+                sort=orden,
+                axis=eje_y(title=None),
+                scale=alt.Scale(paddingInner=0.25),
+            ),
+            color=alt.Color(
+                "tipo:N",
+                scale=alt.Scale(domain=_TIPOS, range=_COLORES[oscuro]),
+                legend=alt.Legend(title="Energía requerida", orient="top"),
+            ),
+            tooltip=[
+                alt.Tooltip("nombre:N", title="Tarea"),
+                alt.Tooltip("horario:N", title="Horario"),
+                alt.Tooltip("tipo:N", title="Energía"),
+                alt.Tooltip("prioridad:N", title="Prioridad"),
+                alt.Tooltip("probabilidad:N", title="Cumple el plazo"),
+            ],
+        )
+        .properties(height=alt.Step(30))
+    )
+
+    base = alt.Chart(alt.Data(values=energia))
+    y_energia = alt.Y(
+        "energia:Q",
+        scale=alt.Scale(domain=[0, 1]),
+        # Sin título en el eje: correría el área y dejaría de coincidir con el Gantt.
+        axis=eje_y(title=None, values=[0, 0.3, 0.6, 0.9]),
+    )
+    # La curva es escalonada: el último punto se repite para cerrar la franja final.
+    cierre = [*energia, {**energia[-1], "hora": energia[-1]["hasta"]}]
+    linea = (
+        alt.Chart(alt.Data(values=cierre))
+        .mark_line(interpolate="step-after", strokeWidth=2, color=_COLOR_CURVA[oscuro])
+        .encode(x=alt.X("hora:Q", scale=escala_horas, axis=horas), y=y_energia)
+    )
+    # Zonas invisibles del ancho de una franja, para leer el valor al pasar el ratón.
+    zonas = base.mark_rect(opacity=0).encode(
+        x=alt.X("hora:Q", scale=escala_horas),
+        x2="hasta:Q",
+        tooltip=[
+            alt.Tooltip("horario:N", title="Franja"),
+            alt.Tooltip("energia:Q", title="E(t)", format=".2f"),
+        ],
+    )
+    curva = alt.layer(linea, zonas).properties(
+        height=230, title=alt.TitleParams("Energía disponible E(t)", anchor="start")
+    )
+    return gantt, curva

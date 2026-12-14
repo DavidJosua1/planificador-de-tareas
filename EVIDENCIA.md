@@ -10,7 +10,7 @@ Planificador inteligente de tareas · SIS214 Análisis y Diseño de Algoritmos �
 | RAM | 7.63 GiB |
 | Sistema | Windows 11 Home 10.0.26300, 64 bits |
 | Python | 3.14.4 |
-| Paquetes | OR-Tools 9.15.6755 · NumPy 2.5.5 · SciPy 1.18.1 · matplotlib 3.11.2 · pydantic 2.14.4 · pytest 9.2.0 |
+| Paquetes | OR-Tools 9.15.6755 · NumPy 2.5.5 · SciPy 1.18.1 · matplotlib 3.11.2 · pydantic 2.14.4 · pytest 9.2.0 · Streamlit 1.68.0 (con Altair 6.4.0) |
 | Corrida | 13 y 14 de diciembre de 2026, commit `423f57d` |
 
 El detalle está en `experimentos/resultados/entorno.json`.
@@ -36,7 +36,7 @@ Los tiempos son de este equipo.
 
 | Comando | Qué hace | Tarda |
 |---|---|---|
-| `pytest` | Los 2779 tests (2737 pasan, 42 se omiten por "día sin plan") | 2 min |
+| `pytest` | Los 2837 tests (2795 pasan, 42 se omiten por "día sin plan") | 2 min |
 | `pytest -v -rs` | Igual, con el nombre de cada test; así se hizo `tests.txt` | 2 min |
 | `pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests/test_bellman_ford.py` | Una muestra de algoritmos del curso (866 tests) | 13 s |
 
@@ -63,6 +63,25 @@ cmd /c 'set "PYTHONUTF8=1" && pytest -v -rs > experimentos\resultados\tests.txt'
 Casi todo el tiempo es el arranque de Python; el solver tarda menos de 1 s,
 salvo el backtracking y Las Vegas con días grandes. El código de salida es 0 si
 hay plan, 1 si no lo hay y 2 si no se puede leer el archivo.
+
+### Interfaz
+
+| Comando | Qué hace | Tarda |
+|---|---|---|
+| `streamlit run app.py` | Abre la interfaz en `http://localhost:8501` | unos segundos la primera vez |
+
+Se detiene con `Ctrl+C`. Dentro:
+
+- **Barra lateral:** día (ejemplo o vacío), fecha, solver (CP-SAT por defecto),
+  umbral de riesgo (80 %), "Planificar" y "Descargar día (JSON)". El archivo
+  descargado se puede pasar a `python -m planificador`.
+- **Día:** agregar o quitar tareas, clases y eventos.
+- **Plan:** línea de tiempo por energía requerida, curva E(t), probabilidad de
+  cada plazo y motivo de las omitidas.
+- **Algoritmos del curso:** los cinco solvers sobre el mismo día (hasta 10
+  tareas), con corte de 200 000 nodos editable. Las corridas cortadas salen
+  resaltadas. Con `dia_universitario.json` el backtracking se corta; necesita
+  322 719 nodos.
 
 ### Experimentos completos
 
@@ -192,4 +211,4 @@ pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests
 git log --oneline
 ```
 
-Mostrar el final de `tests.txt`: 2737 aprobados.
+Mostrar el final de `tests.txt`: 2795 aprobados.

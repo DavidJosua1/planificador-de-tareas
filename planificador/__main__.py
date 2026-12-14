@@ -13,32 +13,17 @@ nodos y entonces muestran el mejor plan que hayan visto.
 import argparse
 import sys
 from collections.abc import Sequence
-from time import perf_counter
 
-from planificador.algoritmos_curso.backtracking import resolver_backtracking
-from planificador.algoritmos_curso.branch_and_bound import resolver_branch_and_bound
-from planificador.algoritmos_curso.las_vegas import resolver_las_vegas
+from planificador.ejecucion import (
+    ESTADOS,
+    LIMITE_NODOS,
+    SOLVER_PREDETERMINADO,
+    SOLVERS,
+    resolver_dia,
+)
 from planificador.modelos import Dia, Plan, cargar_dia
 from planificador.riesgo import SIMULACIONES_PREDETERMINADAS, simular_riesgo
-from planificador.solver_cpsat import resolver_cpsat
-from planificador.solver_edf import resolver_edf
 from planificador.tiempo import franja_a_fecha_hora, franja_a_hora
-
-LIMITE_NODOS = 1_000_000
-_DIRECTOS = {"cpsat": resolver_cpsat, "edf": resolver_edf}
-_DE_BUSQUEDA = {
-    "backtracking": resolver_backtracking,
-    "branch_and_bound": resolver_branch_and_bound,
-    "las_vegas": resolver_las_vegas,
-}
-SOLVERS = (*_DIRECTOS, *_DE_BUSQUEDA)
-_ESTADOS = {
-    "OPTIMAL": "óptimo probado",
-    "FEASIBLE": "plan válido, sin probar que sea el mejor",
-    "INFEASIBLE": "no existe ningún plan",
-    "UNKNOWN": "no se encontró un plan",
-}
-
 
 def _tabla(cabecera: Sequence[str], filas: Sequence[Sequence[str]]) -> str:
     """Columnas de texto alineadas."""
@@ -88,7 +73,7 @@ def _tabla_de_plazos(dia: Dia, riesgo: dict[str, float]) -> str:
 
 def informe(dia: Dia, solver: str, plan: Plan, segundos: float, nodos: int | None) -> str:
     """El texto completo que muestra el comando."""
-    partes = [f"Día {dia.fecha:%d/%m/%Y} · solver {solver} · {plan.estado}: {_ESTADOS[plan.estado]}"]
+    partes = [f"Día {dia.fecha:%d/%m/%Y} · solver {solver} · {plan.estado}: {ESTADOS[plan.estado]}"]
     esfuerzo = f"Tiempo del solver: {segundos:.3f} s"
     if nodos is not None:
         esfuerzo += f" ({nodos} nodos)"
@@ -125,7 +110,12 @@ def main(argumentos: Sequence[str] | None = None) -> int:
         prog="python -m planificador", description="Arma el plan de un día."
     )
     lector.add_argument("dia", help="archivo JSON con las tareas y los eventos")
-    lector.add_argument("--solver", choices=SOLVERS, default="cpsat", help="por defecto, cpsat")
+    lector.add_argument(
+        "--solver",
+        choices=SOLVERS,
+        default=SOLVER_PREDETERMINADO,
+        help=f"por defecto, {SOLVER_PREDETERMINADO}",
+    )
     lector.add_argument(
         "--limite-nodos",
         type=int,
@@ -140,17 +130,9 @@ def main(argumentos: Sequence[str] | None = None) -> int:
         print(f"No se pudo leer el día '{opciones.dia}': {error}", file=sys.stderr)
         return 2
 
-    entrada = (dia.tareas, dia.eventos, dia.configuracion)
-    nodos = None
-    comienzo = perf_counter()
-    if opciones.solver in _DIRECTOS:
-        plan = _DIRECTOS[opciones.solver](*entrada)
-    else:
-        resultado = _DE_BUSQUEDA[opciones.solver](*entrada, limite_nodos=opciones.limite_nodos)
-        plan, nodos = resultado.plan, resultado.nodos
-    segundos = perf_counter() - comienzo
-
-    print(informe(dia, opciones.solver, plan, segundos, nodos))
+    ejecucion = resolver_dia(dia, opciones.solver, opciones.limite_nodos)
+    plan = ejecucion.plan
+    print(informe(dia, opciones.solver, plan, ejecucion.segundos, ejecucion.nodos))
     return 0 if plan.estado in ("OPTIMAL", "FEASIBLE") else 1
 
 
