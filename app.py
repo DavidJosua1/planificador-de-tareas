@@ -219,6 +219,15 @@ def seccion_plan(umbral: float) -> None:
         f"{vista.NOMBRES_SOLVER[ejecucion.solver]} · {plan.estado}: "
         f"{ESTADOS[plan.estado]} · {esfuerzo}"
     )
+    if (
+        ejecucion.solver == "cpsat"
+        and plan.estado == "FEASIBLE"
+        and dia.configuracion.reproducible
+    ):
+        st.warning(
+            "CP-SAT se cortó por tiempo antes de probar el óptimo: aun en modo "
+            "reproducible, otra corrida puede dar un plan distinto."
+        )
     if ejecucion.cortada_por_nodos:
         st.warning(
             "Búsqueda CORTADA por el límite de nodos: el plan y su costo son lo mejor que "
@@ -310,7 +319,7 @@ def seccion_algoritmos(dia: Dia) -> None:
         key="limite_nodos",
         help="Más nodos, más tiempo: con un millón el backtracking puede pasar de 30 s.",
     )
-    clave = (vista.a_json(estado.datos), limite)
+    clave = (vista.a_json(estado.datos), limite, dia.configuracion.reproducible)
     if st.button("Comparar los cinco solvers", key="comparar"):
         with st.spinner("Resolviendo con los cinco solvers..."):
             estado.comparacion = {
@@ -376,10 +385,15 @@ def principal() -> None:
         "Umbral de riesgo (%)", 50, 99, round(100 * vista.UMBRAL_RIESGO), key="umbral",
         help="Un plazo con menos probabilidad que esta se marca en riesgo.",
     ) / 100
+    reproducible = lateral.toggle(
+        "Modo reproducible", value=True, key="reproducible",
+        help="CP-SAT da siempre el mismo plan para el mismo día. Tarda algo más. "
+        "Sin él puede elegir otro plan de igual costo, con otras probabilidades.",
+    )
     planificar = lateral.button("Planificar", type="primary", key="planificar")
 
     try:
-        dia = vista.validar(estado.datos)
+        dia = vista.con_modo_reproducible(vista.validar(estado.datos), reproducible)
     except ValueError as error:
         st.error(f"El día no es válido: {error}")
         return
@@ -391,8 +405,8 @@ def principal() -> None:
         on_click="ignore",
     )
 
-    # Un plan calculado con otros datos u otro solver ya no vale.
-    clave = (vista.a_json(estado.datos), solver)
+    # Un plan calculado con otros datos, otro solver u otro modo ya no vale.
+    clave = (vista.a_json(estado.datos), solver, reproducible)
     if estado.get("resultado", {}).get("clave", clave) != clave:
         del estado.resultado
 

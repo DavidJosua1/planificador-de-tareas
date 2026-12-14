@@ -69,6 +69,18 @@ def test_un_dia_creado_se_descarga_y_lo_lee_la_consola(tmp_path: Path, capsys) -
     assert "Informe de Física" in capsys.readouterr().out
 
 
+# --- Modo reproducible -------------------------------------------------------
+
+
+def test_el_modo_reproducible_da_mas_tiempo_sin_tocar_el_dia_original() -> None:
+    dia = cargar_dia(EJEMPLOS / "dia_universitario.json")
+    con = vista.con_modo_reproducible(dia, True).configuracion
+    sin = vista.con_modo_reproducible(dia, False).configuracion
+    assert (con.reproducible, con.limite_tiempo_s) == (True, vista.LIMITE_REPRODUCIBLE_S)
+    assert sin == dia.configuracion
+    assert not dia.configuracion.reproducible
+
+
 # --- Editar el día -----------------------------------------------------------
 
 

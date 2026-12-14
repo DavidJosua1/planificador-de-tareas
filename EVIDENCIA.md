@@ -36,8 +36,8 @@ Los tiempos son de este equipo.
 
 | Comando | Qué hace | Tarda |
 |---|---|---|
-| `pytest` | Los 2837 tests (2795 pasan, 42 se omiten por "día sin plan") | 2 min |
-| `pytest -v -rs` | Igual, con el nombre de cada test; así se hizo `tests.txt` | 2 min |
+| `pytest` | Los 2840 tests (2798 pasan, 42 se omiten por "día sin plan") | 2 a 3 min |
+| `pytest -v -rs` | Igual, con el nombre de cada test; así se hizo `tests.txt` | 2 a 3 min |
 | `pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests/test_bellman_ford.py` | Una muestra de algoritmos del curso (866 tests) | 13 s |
 
 Para volver a guardar la evidencia (con `cmd`, para no dañar las tildes):
@@ -73,8 +73,10 @@ hay plan, 1 si no lo hay y 2 si no se puede leer el archivo.
 Se detiene con `Ctrl+C`. Dentro:
 
 - **Barra lateral:** día (ejemplo o vacío), fecha, solver (CP-SAT por defecto),
-  umbral de riesgo (80 %), "Planificar" y "Descargar día (JSON)". El archivo
-  descargado se puede pasar a `python -m planificador`.
+  umbral de riesgo (80 %), "Modo reproducible", "Planificar" y "Descargar día
+  (JSON)". El archivo descargado se puede pasar a `python -m planificador`.
+- **Modo reproducible** (encendido): el mismo día da siempre el mismo plan en este
+  equipo. La consola no lo usa, así que puede mostrar otro plan de igual costo.
 - **Día:** agregar o quitar tareas, clases y eventos.
 - **Plan:** línea de tiempo por energía requerida, curva E(t), probabilidad de
   cada plazo y motivo de las omitidas.
@@ -166,7 +168,7 @@ Todo en `experimentos/resultados/`.
 ## Demostración de 5 minutos
 
 Antes: activar el entorno, cerrar el navegador y abrir `RESUMEN.md` y las dos
-imágenes. La suite completa tarda 2 minutos: no se corre en vivo.
+imágenes. La suite completa tarda 2 a 3 minutos: no se corre en vivo.
 
 **Minuto 0 a 1,5 · El plan de un día**
 
@@ -211,4 +213,4 @@ pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests
 git log --oneline
 ```
 
-Mostrar el final de `tests.txt`: 2795 aprobados.
+Mostrar el final de `tests.txt`: 2798 aprobados.

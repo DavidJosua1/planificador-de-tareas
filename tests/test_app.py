@@ -101,6 +101,28 @@ def test_los_errores_del_formulario_no_cambian_el_dia(app: AppTest) -> None:
     assert len(tabla(app, "Duración (h)")) == 10
 
 
+def test_dos_clics_en_planificar_dan_el_mismo_plan(app: AppTest) -> None:
+    assert app.toggle(key="reproducible").value is True
+    app.button(key="planificar").click().run()
+    primero = app.session_state["resultado"]
+    app.button(key="planificar").click().run()
+    segundo = app.session_state["resultado"]
+
+    assert segundo["ejecucion"] is not primero["ejecucion"]  # se resolvió de nuevo
+    assert segundo["dia"].configuracion.reproducible
+    assert segundo["ejecucion"].plan.estado == "OPTIMAL"
+    assert segundo["ejecucion"].plan == primero["ejecucion"].plan
+    assert segundo["riesgo"] == primero["riesgo"]
+
+
+def test_apagar_el_modo_reproducible_descarta_el_plan(app: AppTest) -> None:
+    app.button(key="planificar").click().run()
+    app.toggle(key="reproducible").set_value(False).run()
+    assert tabla(app, "Probabilidad") is None
+    app.button(key="planificar").click().run()
+    assert not app.session_state["resultado"]["dia"].configuracion.reproducible
+
+
 def test_quitar_una_tarea_descarta_el_plan_anterior(app: AppTest) -> None:
     app.button(key="planificar").click().run()
     assert tabla(app, "Probabilidad") is not None

@@ -38,6 +38,9 @@ Filas = list[dict[str, Any]]
 MAX_TAREAS_CURSO = 10  # los solvers del curso son para días pequeños
 LIMITE_NODOS_COMPARACION = 200_000
 UMBRAL_RIESGO = 0.8
+# La búsqueda reproducible es más lenta. Solo da siempre el mismo plan si no se
+# corta por tiempo, así que se le deja margen de sobra.
+LIMITE_REPRODUCIBLE_S = 10.0
 
 NOMBRES_SOLVER = {
     "cpsat": "CP-SAT",
@@ -96,6 +99,14 @@ def validar(datos: Datos) -> Dia:
     if errores:
         raise ValueError("; ".join(errores))
     return dia
+
+
+def con_modo_reproducible(dia: Dia, reproducible: bool) -> Dia:
+    """Copia del día con el modo de CP-SAT elegido. No cambia el día que se descarga."""
+    cambios: dict[str, Any] = {"reproducible": reproducible}
+    if reproducible:
+        cambios["limite_tiempo_s"] = max(dia.configuracion.limite_tiempo_s, LIMITE_REPRODUCIBLE_S)
+    return dia.model_copy(update={"configuracion": dia.configuracion.model_copy(update=cambios)})
 
 
 def a_json(datos: Datos) -> str:
