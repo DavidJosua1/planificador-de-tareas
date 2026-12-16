@@ -1,0 +1,185 @@
+"""Las pestañas de datos guardados y la opción «Mi día», con `AppTest`."""
+
+from datetime import date, time
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from planificador.almacen import Almacen, Clase, Hecha, Plantilla, Recurrente
+
+APP = str(Path(__file__).parent.parent / "app.py")
+LUNES = date(2026, 12, 14)
+MARTES = date(2026, 12, 15)
+
+
+def abrir() -> AppTest:
+    return AppTest.from_file(APP, default_timeout=120).run()
+
+
+@pytest.fixture
+def app() -> AppTest:
+    return abrir()
+
+
+def pulsar(app: AppTest, etiqueta: str) -> AppTest:
+    app = next(b for b in app.button if b.label == etiqueta).click().run()
+    assert not app.exception
+    return app
+
+
+def tabla(app: AppTest, columna: str):
+    return next((d.value for d in app.dataframe if columna in d.value.columns), None)
+
+
+def prefijo(app: AppTest, seccion: str, id: int | None = None) -> str:
+    version = app.session_state["version_datos"] if "version_datos" in app.session_state else 0
+    return f"{seccion}_{id or 'nuevo'}_{version}"
+
+
+def elegir(app: AppTest, seccion: str, id: int) -> AppTest:
+    caja = next(s for s in app.selectbox if (s.key or "").startswith(f"elegir_{seccion}_"))
+    return caja.set_value(id).run()
+
+
+def abrir_mi_dia(app: AppTest, fecha: date = LUNES) -> AppTest:
+    app.selectbox(key="origen").set_value("Mi día").run()
+    clave = f"fecha_{app.session_state['version']}"
+    return app.date_input(key=clave).set_value(fecha).run()
+
+
+def nombres(app: AppTest) -> list[str]:
+    return [t["nombre"] for t in app.session_state["datos"]["tareas"]]
+
+
+def recurrente(nombre: str = "Repaso", dia: int = 0) -> Recurrente:
+    return Almacen().guardar(Recurrente(nombre=nombre, duracion=2, dias_semana={dia}))
+
+
+def test_estan_las_pestanas_nuevas(app: AppTest) -> None:
+    assert [t.label for t in app.tabs] == [
+        "Día", "Plan", "Algoritmos del curso",
+        "Plantillas", "Recurrentes", "Horario", "Historial",
+    ]
+
+
+def test_crear_una_plantilla_y_verla_tras_reiniciar(app: AppTest) -> None:
+    app.text_input(key=f"{prefijo(app, 'plantillas')}_nombre").set_value("Leer paper")
+    pulsar(app, "Guardar plantilla")
+    assert list(tabla(abrir(), "Plantilla")["Plantilla"]) == ["Leer paper"]
+
+
+def test_una_plantilla_sin_nombre_muestra_el_error(app: AppTest) -> None:
+    app = pulsar(app, "Guardar plantilla")
+    assert any("nombre" in e.value for e in app.error)
+    assert Almacen().listar(Plantilla) == []
+
+
+def test_agregar_una_plantilla_al_dia_abierto() -> None:
+    guardada = Almacen().guardar(Plantilla(nombre="Leer paper", duracion=3))
+    app = pulsar(elegir(abrir(), "plantillas", guardada.id), "Agregar al día abierto")
+    ultima = app.session_state["datos"]["tareas"][-1]
+    assert (ultima["nombre"], ultima["duracion"]) == ("Leer paper", 3)
+
+
+def test_crear_una_recurrente(app: AppTest) -> None:
+    p = prefijo(app, "recurrentes")
+    app.text_input(key=f"{p}_nombre").set_value("Gimnasio")
+    app.multiselect(key=f"{p}_dias").set_value([0, 2])
+    pulsar(app, "Guardar recurrente")
+    (guardada,) = Almacen().listar(Recurrente)
+    assert (guardada.nombre, guardada.dias_semana) == ("Gimnasio", {0, 2})
+
+
+def test_editar_una_recurrente_no_crea_otra() -> None:
+    guardada = recurrente()
+    app = elegir(abrir(), "recurrentes", guardada.id)
+    p = prefijo(app, "recurrentes", guardada.id)
+    app.text_input(key=f"{p}_nombre").set_value("Repaso de cálculo")
+    app.checkbox(key=f"{p}_activa").set_value(False)
+    pulsar(app, "Guardar recurrente")
+    assert Almacen().listar(Recurrente) == [
+        guardada.model_copy(update={"nombre": "Repaso de cálculo", "activa": False})
+    ]
+
+
+@pytest.mark.parametrize(
+    ("seccion", "elemento"),
+    [
+        ("plantillas", Plantilla(nombre="x", duracion=1)),
+        ("recurrentes", Recurrente(nombre="x", duracion=1, dias_semana={0})),
+        ("horario", Clase(nombre="x", dia_semana=0, inicio=time(8), fin=time(9),
+                          vigente_desde=date(2026, 8, 1), vigente_hasta=date(2026, 12, 31))),
+    ],
+)
+def test_borrar(seccion: str, elemento) -> None:
+    guardado = Almacen().guardar(elemento)
+    pulsar(elegir(abrir(), seccion, guardado.id), "Sí, borrar")
+    assert Almacen().listar(type(elemento)) == []
+
+
+def test_crear_una_clase_y_rechazar_otra_que_se_solapa(app: AppTest) -> None:
+    app.text_input(key=f"{prefijo(app, 'horario')}_nombre").set_value("Cálculo")
+    app = pulsar(app, "Guardar clase")
+    assert [c.nombre for c in Almacen().listar(Clase)] == ["Cálculo"]
+    app.text_input(key=f"{prefijo(app, 'horario')}_nombre").set_value("Física")
+    app = pulsar(app, "Guardar clase")
+    assert any("se solapa con 'Cálculo'" in e.value for e in app.error)
+    assert len(Almacen().listar(Clase)) == 1
+
+
+def test_el_historial_lista_y_deshace() -> None:
+    Almacen().marcar_hecha(Hecha(fecha=LUNES, id_tarea="informe", nombre="Informe",
+                                 categoria="estudio", estimada=2, real=3))
+    app = abrir()
+    assert list(tabla(app, "Tarea hecha")["Real (h)"]) == [1.5]
+    caja = next(s for s in app.selectbox if (s.key or "").startswith("elegir_historial_"))
+    pulsar(caja.set_value(0).run(), "Deshacer")
+    assert Almacen().hechas() == []
+
+
+def test_mi_dia_trae_lo_de_esa_fecha() -> None:
+    recurrente("Repaso", dia=0)
+    recurrente("Gimnasio", dia=1)
+    app = abrir_mi_dia(abrir(), LUNES)
+    assert nombres(app) == ["Repaso"]
+    clave = f"fecha_{app.session_state['version']}"
+    app.date_input(key=clave).set_value(MARTES).run()
+    assert nombres(app) == ["Gimnasio"]
+
+
+def test_mi_dia_se_actualiza_si_no_se_edito() -> None:
+    app = abrir_mi_dia(abrir())
+    assert nombres(app) == []
+    recurrente()
+    assert nombres(app.run()) == ["Repaso"]
+
+
+def test_mi_dia_no_pisa_lo_agregado_a_mano() -> None:
+    app = abrir_mi_dia(abrir())
+    p = f"tarea_{app.session_state['version']}"
+    app.text_input(key=f"{p}_nombre").set_value("A mano")
+    app = pulsar(app, "Agregar tarea")
+    recurrente()
+    app.run()
+    assert nombres(app) == ["A mano"]
+    assert any("cambios hechos a mano" in w.value for w in app.warning)
+    app = pulsar(app, "Volver a armar")
+    assert nombres(app) == ["Repaso"]
+
+
+def test_mi_dia_se_planifica() -> None:
+    recurrente()
+    app = abrir_mi_dia(abrir())
+    app.button(key="planificar").click().run()
+    assert not app.exception
+    assert len(app.session_state["resultado"]["ejecucion"].plan.asignaciones) == 1
+
+
+def test_una_base_danada_no_impide_planificar_un_ejemplo(base_temporal: Path) -> None:
+    base_temporal.write_bytes(b"esto no es sqlite" * 200)
+    app = abrir()
+    assert not app.exception
+    assert any("No se pudieron leer tus datos guardados" in e.value for e in app.error)
+    app.button(key="planificar").click().run()
+    assert app.session_state["resultado"]["ejecucion"].plan.asignaciones

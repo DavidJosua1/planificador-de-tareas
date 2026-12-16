@@ -12,7 +12,10 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+import interfaz_datos
 from planificador import presentacion as vista
+from planificador import rutina
+from planificador.almacen import Almacen
 from planificador.ejecucion import (
     AVISO_REPRODUCIBLE_CORTADO,
     ESTADOS,
@@ -31,6 +34,7 @@ EJEMPLOS = RAIZ / "datos" / "ejemplos"
 ESTILOS = RAIZ / "assets" / "styles.css"  # solo lo que el tema no cubre
 EJEMPLO_INICIAL = "dia_universitario.json"
 DIA_NUEVO = "Día nuevo (vacío)"
+MI_DIA = "Mi día"
 MEDIA_HORA = timedelta(minutes=30)
 ROJO = "background-color: rgba(220, 60, 61, 0.20)"
 AMARILLO = "background-color: rgba(251, 179, 21, 0.28)"
@@ -41,9 +45,18 @@ estado = st.session_state
 # --- Estado ------------------------------------------------------------------
 
 
-def cargar(origen: str) -> None:
+def cargar(origen: str, fecha: date | None = None) -> None:
     """Pone en la sesión el día elegido y descarta lo calculado antes."""
-    if origen == DIA_NUEVO:
+    estado.pop("error_mi_dia", None)
+    if origen == MI_DIA:
+        fecha = fecha or date.today()
+        try:
+            estado.datos = rutina.armar_dia(fecha, Almacen())
+        except interfaz_datos.ERRORES as fallo:
+            estado.datos = vista.dia_vacio(fecha)
+            estado.error_mi_dia = vista.mensaje_de_error(fallo)
+        estado.armado = estado.datos  # para saber si después se editó a mano
+    elif origen == DIA_NUEVO:
         estado.datos = vista.dia_vacio(date.today())
     else:
         estado.datos = json.loads((EJEMPLOS / origen).read_text(encoding="utf-8"))
@@ -57,8 +70,38 @@ def al_cambiar_de_dia() -> None:
 
 
 def al_cambiar_de_fecha(clave: str) -> None:
-    if estado[clave] is not None:
+    if estado[clave] is None:
+        return
+    if estado.origen == MI_DIA and estado.datos == estado.armado:
+        cargar(MI_DIA, estado[clave])
+    else:
         estado.datos = {**estado.datos, "fecha": estado[clave].isoformat()}
+
+
+def sincronizar_mi_dia() -> bool:
+    """Trae a «Mi día» lo que cambió en los datos guardados, si no se editó a mano.
+
+    Devuelve True si hay cambios que no se aplicaron para no pisar esas ediciones.
+    """
+    if estado.origen != MI_DIA:
+        return False
+    try:
+        nuevo = rutina.armar_dia(date.fromisoformat(estado.datos["fecha"]), Almacen())
+    except interfaz_datos.ERRORES as fallo:
+        estado.error_mi_dia = vista.mensaje_de_error(fallo)
+        return False
+    estado.pop("error_mi_dia", None)
+    if nuevo == estado.armado:
+        return False
+    if estado.datos != estado.armado:
+        return True
+    estado.datos = estado.armado = nuevo
+    estado.version += 1
+    return False
+
+
+def al_rearmar() -> None:
+    cargar(MI_DIA, date.fromisoformat(estado.datos["fecha"]))
 
 
 def modificar(cambio: Callable[[], dict], error: str) -> None:
@@ -387,9 +430,11 @@ def principal() -> None:
         estado.origen = EJEMPLO_INICIAL
         cargar(EJEMPLO_INICIAL)
 
+    pendiente = sincronizar_mi_dia()  # antes de dibujar: puede cambiar el día
+
     st.title("Planificador inteligente de tareas")
     lateral = st.sidebar
-    opciones = [*sorted(r.name for r in EJEMPLOS.glob("*.json")), DIA_NUEVO]
+    opciones = [*sorted(r.name for r in EJEMPLOS.glob("*.json")), MI_DIA, DIA_NUEVO]
     lateral.selectbox("Día", opciones, key="origen", on_change=al_cambiar_de_dia)
     clave_fecha = f"fecha_{estado.version}"
     lateral.date_input(
@@ -401,6 +446,14 @@ def principal() -> None:
         args=(clave_fecha,),
         help="Los plazos son fechas fijas: no se mueven con el día.",
     )
+    if "error_mi_dia" in estado:
+        lateral.error(f"No se pudieron leer tus datos guardados: {estado.error_mi_dia}")
+    if pendiente:
+        lateral.warning(
+            "Este día tiene cambios hechos a mano y no coincide con tus recurrentes y tu "
+            "horario. Volver a armarlo descarta esos cambios."
+        )
+        lateral.button("Volver a armar", key="rearmar", on_click=al_rearmar)
     solver = lateral.selectbox(
         "Solver",
         SOLVERS,
@@ -457,8 +510,8 @@ def principal() -> None:
             }
             lateral.success("Plan listo. Míralo en la pestaña «Plan».")
 
-    pestana_dia, pestana_plan, pestana_algoritmos = st.tabs(
-        ["Día", "Plan", "Algoritmos del curso"]
+    pestana_dia, pestana_plan, pestana_algoritmos, *pestanas_de_datos = st.tabs(
+        ["Día", "Plan", "Algoritmos del curso", *interfaz_datos.SECCIONES]
     )
     with pestana_dia:
         seccion_tareas(dia)
@@ -467,6 +520,9 @@ def principal() -> None:
         seccion_plan(umbral)
     with pestana_algoritmos:
         seccion_algoritmos(dia)
+    for pestana, nombre in zip(pestanas_de_datos, interfaz_datos.SECCIONES):
+        with pestana:
+            interfaz_datos.mostrar(nombre)
 
 
 principal()

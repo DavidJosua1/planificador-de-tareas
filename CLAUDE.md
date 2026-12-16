@@ -109,7 +109,8 @@ planificador/
 ├── EVIDENCIA.md                # comandos, temas del curso y guion de demostración
 ├── .streamlit/config.toml      # sin telemetría ni pregunta de correo
 ├── assets/styles.css           # estilos de la interfaz que el tema no cubre
-└── app.py                      # interfaz Streamlit: solo widgets y estado
+├── app.py                      # interfaz Streamlit: solo widgets y estado
+└── interfaz_datos.py           # pestañas de plantillas, recurrentes, horario e historial
 ```
 
 ## Convenciones del dominio

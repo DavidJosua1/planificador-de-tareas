@@ -19,6 +19,7 @@ import altair as alt
 from pydantic import ValidationError
 
 from planificador.algoritmos_curso.flujo_maximo import comprobar_factibilidad
+from planificador.almacen import Clase, Hecha, Plantilla, Recurrente
 from planificador.ejecucion import (
     LIMITE_REPRODUCIBLE_S,
     SOLVERS,
@@ -215,6 +216,71 @@ def quitar_tarea(datos: Datos, id_tarea: str) -> Datos:
 def quitar_evento(datos: Datos, id_evento: str) -> Datos:
     """Copia sin el evento."""
     return {**datos, "eventos": [e for e in datos.get("eventos", []) if e["id"] != id_evento]}
+
+
+# --- Lo guardado -------------------------------------------------------------
+
+DIAS_SEMANA = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
+
+
+def _horas(franjas: float) -> float:
+    return round(franjas * MINUTOS_POR_FRANJA / 60, 2)
+
+
+def tabla_de_plantillas(plantillas: list[Plantilla]) -> Filas:
+    """Una fila por plantilla guardada."""
+    return [
+        {
+            "Plantilla": p.nombre,
+            "Horas": _horas(p.duracion),
+            "Prioridad": p.prioridad,
+            "Energía": p.energia,
+            "Categoría": p.categoria,
+        }
+        for p in plantillas
+    ]
+
+
+def tabla_de_recurrentes(recurrentes: list[Recurrente]) -> Filas:
+    """Una fila por tarea recurrente, con sus días y su horario."""
+    return [
+        {
+            "Recurrente": r.nombre,
+            "Días": ", ".join(DIAS_SEMANA[d] for d in sorted(r.dias_semana)),
+            "Horas": _horas(r.duracion),
+            "Horario": f"{r.desde:%H:%M}-{r.hasta:%H:%M}" if r.desde and r.hasta else "",
+            "Vence": f"{r.hora_plazo:%H:%M}" if r.hora_plazo else "",
+            "Activa": "Sí" if r.activa else "No",
+        }
+        for r in recurrentes
+    ]
+
+
+def tabla_de_clases(clases: list[Clase]) -> Filas:
+    """El horario semanal, de lunes a domingo y por hora."""
+    return [
+        {
+            "Día": DIAS_SEMANA[c.dia_semana],
+            "Horario": f"{c.inicio:%H:%M}-{c.fin:%H:%M}",
+            "Clase": c.nombre,
+            "Vigencia": f"{c.vigente_desde:%d/%m/%Y} a {c.vigente_hasta:%d/%m/%Y}",
+        }
+        for c in sorted(clases, key=lambda c: (c.dia_semana, c.inicio, c.vigente_desde))
+    ]
+
+
+def tabla_de_hechas(hechas: list[Hecha]) -> Filas:
+    """Una fila por tarea hecha: lo estimado frente a lo real."""
+    return [
+        {
+            "Fecha": f"{h.fecha:%d/%m/%Y}",
+            "Tarea hecha": h.nombre,
+            "Categoría": h.categoria,
+            "Estimada (h)": _horas(h.estimada),
+            "Real (h)": _horas(h.real),
+        }
+        for h in hechas
+    ]
 
 
 # --- Tablas ------------------------------------------------------------------
