@@ -320,20 +320,31 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 1. ✅ Paso 1: `almacen.py`.
 2. ✅ Paso 2: `rutina.py`.
 3. ✅ Paso 3: primera versión de las pestañas y de "Mi día".
-4. **Etapa A — usabilidad** (hechos: A1 migración al esquema 2, A2 cambios a mano por fecha, A3 eventos fijos y A4 tareas frecuentes):
-   - "Clases" pasa a ser **Eventos fijos**, con vigencia (desde/hasta) opcional y uno o varios días de la semana. Todo evento tiene un tipo, *ocupado* (clase, trabajo, cita) o *pausa* (almuerzo, descanso): como los eventos cuentan como trabajo para el tope, uno de pausa llega al día como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers;
-   - plantillas y recurrentes se unen en **Tareas frecuentes**, con repetición (nunca o días de la semana) y horario (fijo, flexible u opcional). Las opcionales son sugerencias del día que se agregan ajustando la hora. La migración conserva lo ya guardado;
-   - los campos de ventana, vigencia y plazo solo aparecen con su casilla marcada; sin selectores de una sola opción;
-   - ningún texto asume que el usuario tiene clases: se habla de eventos fijos (clases, trabajo, almuerzo, citas) y de tareas frecuentes. Sin selector "¿Qué quieres hacer?";
-   - los formularios no aparecen por defecto: un botón ("Nuevo evento", "Nueva tarea") abre un `st.dialog` solo con ese formulario;
-   - cada fila (eventos en A3, tareas frecuentes en A4, tareas del día en A5) tiene un menú "⋯" (`st.menu_button`) solo con Editar y Eliminar. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
-   - en el riesgo y en el gráfico, un evento de pausa se trata como evento fijo: no se le simula la duración;
-   - "Agregar tarea" permite partir de una tarea frecuente;
-   - una tarea de horario fijo que ese día choca con un evento o rompería el tope se deja fuera con un aviso, para no volver infactible el día entero;
-   - **las tareas agregadas a mano nunca se borran** al rearmar el día, cambiar de fecha o de origen ni reiniciar la app: se guardan por fecha. Si chocan con lo guardado, se avisa.
+4. **Etapa A — usabilidad** (A1 a A4 completos; **lo siguiente es A5**):
+   - ✅ **A1**: esquema nuevo de la base, con migraciones que conservan lo guardado y dejan antes una copia (`.bak`).
+   - ✅ **A2**: **lo agregado a mano nunca se borra** al rearmar el día, cambiar de fecha o de origen ni reiniciar la app: se guarda por fecha. En un choque con lo guardado, ese día gana lo agregado a mano, y se avisa. Solo se guarda lo de "Mi día".
+   - ✅ **A3**: **Eventos fijos**, en uno o varios días de la semana, con vigencia (desde/hasta) opcional y un `Tipo` obligatorio: *Ocupado* (clase, trabajo, cita) o *Pausa* (almuerzo, descanso). Como los eventos cuentan como trabajo para el tope, uno de pausa llega al solver como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers; en el riesgo y en el gráfico se trata como evento fijo, sin simularle la duración.
+   - ✅ **A4**: **Tareas frecuentes** (ese es el nombre; reemplaza a plantillas y recurrentes), con repetición (nunca o días de la semana) y horario:
+     - *flexible*: el solver elige la hora, dentro de la ventana si la tiene;
+     - *fijo*: entra a su hora exacta. **Si ese día choca con un evento o rompería el tope, queda fuera con un aviso**, para no volver infactible el día entero;
+     - *opcional*: no entra sola. Por ahora se agrega con un botón **"Agregar al día"** en su fila, que **es temporal hasta A6**.
+   - **Patrón de interfaz** (ya aplicado en Eventos fijos y Tareas frecuentes):
+     - ningún texto asume que el usuario tiene clases;
+     - los formularios no aparecen por defecto: un botón ("Nuevo evento", "Nueva tarea") abre un `st.dialog` solo con ese formulario;
+     - cada fila tiene un menú "⋯" (`st.menu_button`) solo con Editar y Eliminar. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
+     - sin selector "¿Qué quieres hacer?" ni selectores de una sola opción;
+     - los campos opcionales solo aparecen con su casilla marcada. No usar `st.form` para eso: dentro de uno, marcar la casilla no muestra sus campos.
+   - ⬜ **A5 — pestaña Día** (siguiente):
+     - botones "Agregar tarea" y "Agregar evento" que abren una ventana emergente, sin formularios desplegados por defecto, igual que en Eventos fijos y Tareas frecuentes;
+     - cada tarea y cada evento del día con su "⋯" (Editar y Eliminar), sin el selector "Tarea a quitar";
+     - en "Agregar tarea", poder partir de una tarea frecuente;
+     - los eventos agregados al día también llevan `Tipo` (Ocupado/Pausa);
+     - los campos opcionales (horario, plazo) solo aparecen con su casilla marcada;
+     - mismos textos y mismo orden que en las otras pestañas, para que todo se sienta igual.
+   - ⬜ **A6**: las tareas frecuentes opcionales aparecen como sugerencias del día, que se agregan ajustando la hora. Reemplaza al botón temporal "Agregar al día".
 5. **Etapa B — días guardados y calendario**:
    - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver;
-   - vista semanal con eventos fijos, tareas frecuentes y planes. La librería (Altair o `streamlit-calendar`) la decide el usuario tras la evaluación; no se instala nada antes.
+   - vista semanal con eventos fijos, tareas frecuentes y planes. Se hace con **Altair** (decidido por el usuario), sin dependencias nuevas.
 6. **Etapa C — exportar a Google Calendar**: archivo `.ics` de un día o una semana, con recordatorios, escrito con la biblioteca estándar. Antes de construir la interfaz se comprueba con una importación real si Google respeta los `VALARM` (su documentación no lo dice). La sincronización por API queda fuera.
 7. **Paso 4**: "Marcar como hecha".
 8. **Paso 5**: conexión con `aprendizaje.py`.
@@ -350,7 +361,7 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
   - lo guardado sigue ahí tras reiniciar la app, incluidas las tareas agregadas a mano;
   - un evento de tipo pausa corta una racha de trabajo;
   - un plan guardado se vuelve a abrir idéntico;
-  - armar un lunes incluye las recurrentes y clases del lunes y ninguna de otro día;
+  - armar un lunes incluye las tareas frecuentes y los eventos fijos del lunes y ninguno de otro día;
   - marcar la misma tarea dos veces deja un solo registro, y se puede deshacer;
   - con `min_registros_factor` tareas hechas de una categoría, el siguiente plan y su riesgo usan el factor aprendido; con menos, no cambia nada;
   - con la base vacía, los días de ejemplo dan el mismo plan y el mismo riesgo que antes de la fase.
