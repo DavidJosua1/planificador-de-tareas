@@ -15,7 +15,7 @@ from datetime import date, timedelta
 from math import floor
 from typing import Any
 
-from planificador import dias_guardados, duraciones, rutina
+from planificador import dias_guardados, duraciones, riesgo_semana, rutina
 from planificador.almacen import Almacen, Pendiente, PlanGuardado
 from planificador.ejecucion import con_modo_reproducible
 from planificador.macro import DiaMacro, TareaMacro, partir, resolver_macro
@@ -80,6 +80,30 @@ class Propuesta:
     fuera: dict[str, str] = field(default_factory=dict)  # nombre -> motivo
     antes: dict[date, dict[str, Any]] = field(default_factory=dict)  # el día al calcular
     ultimo_dia_de_detalle: date | None = None
+    # nombre -> probabilidad de terminarla antes de su fecha límite, con propagación
+    probabilidades: dict[str, float] = field(default_factory=dict)
+
+
+def _probabilidades(
+    bloques: Mapping[date, list[dict[str, Any]]],
+    planes: Mapping[date, PlanGuardado],
+    pendientes: Mapping[int, Pendiente],
+    almacen: Almacen,
+    de_detalle: set[date],
+) -> dict[str, float]:
+    """Solo de las tareas con fecha límite cuyos bloques nuevos tienen todos hora."""
+    todos = {f: p for f in de_detalle if (p := almacen.plan_guardado(f)) is not None}
+    todos.update(planes)
+    terminos = riesgo_semana.dias_hasta_terminar(todos)
+    por_tarea: dict[int, dict[date, list[str]]] = {}
+    for fecha, tareas in bloques.items():
+        for t in tareas:
+            por_tarea.setdefault(pendiente_de(t["id"]), {}).setdefault(fecha, []).append(t["id"])
+    return {
+        p.nombre: riesgo_semana.probabilidad_de_terminar(terminos, suyos, p.plazo)
+        for i, suyos in por_tarea.items()
+        if (p := pendientes[i]).plazo is not None and suyos.keys() <= de_detalle
+    }
 
 
 def _tarea_del_bloque(
@@ -232,6 +256,7 @@ def proponer(
         fuera=fuera,
         antes={f: originales[f] for f in bloques},
         ultimo_dia_de_detalle=fechas[min(detalle, len(fechas)) - 1] if fechas else None,
+        probabilidades=_probabilidades(bloques, planes, todos, almacen, de_detalle),
     )
 
 
