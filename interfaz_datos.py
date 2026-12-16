@@ -262,8 +262,8 @@ def seccion_eventos_fijos() -> None:
 # --- Tareas frecuentes -------------------------------------------------------
 
 HORARIOS = {
-    "flexible": "Flexible: el planificador elige la hora",
-    "fijo": "Fijo: siempre a la misma hora",
+    "flexible": "Que el planificador elija la hora",
+    "fijo": "Elegir yo la hora",
     "opcional": "Opcional: la agregas tú cuando quieras",
 }
 REPETIR = ["Nunca", "Días de la semana"]
