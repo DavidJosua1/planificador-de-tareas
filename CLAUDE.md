@@ -92,6 +92,7 @@ planificador/
 │   ├── riesgo.py               # simulación de Monte Carlo
 │   ├── aprendizaje.py          # corrección de duraciones por categoría
 │   ├── almacen.py              # persistencia en SQLite: plantillas, recurrentes, clases, hechas
+│   ├── rutina.py               # arma el día de una fecha con las recurrentes y las clases
 │   ├── replanificacion.py      # replanificación estable con AddHint
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija

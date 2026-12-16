@@ -176,6 +176,12 @@ def test_un_nombre_con_comillas_se_guarda_tal_cual(base: Almacen) -> None:
         {"desde": time(9)},
         {"desde": time(11), "hasta": time(9)},
         {"plazo_duro": True},
+        {"desde": time(5), "hasta": time(9)},
+        {"duracion": 4, "desde": time(9), "hasta": time(10, 30)},
+        # Hay una hora, pero solo una franja entera: de 09:30 a 10:00.
+        {"duracion": 2, "desde": time(9, 15), "hasta": time(10, 15)},
+        {"hora_plazo": time(1)},
+        {"hora_plazo": time(6)},
     ],
 )
 def test_recurrentes_invalidas(campos: dict) -> None:

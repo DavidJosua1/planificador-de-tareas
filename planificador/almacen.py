@@ -116,8 +116,16 @@ class Recurrente(Plantilla):
             raise ValueError("la ventana necesita hora de inicio y hora de fin")
         if self.desde is not None and self.hasta is not None and self.hasta <= self.desde:
             raise ValueError("la ventana debe terminar después de empezar")
+        if self.desde is not None and self.hasta is not None:
+            primera = hora_a_franja(self.desde, redondeo="arriba")
+            if hora_a_franja(self.desde) < 0:
+                raise ValueError("la ventana empieza antes del inicio del día")
+            if hora_a_franja(self.hasta) - primera < self.duracion:
+                raise ValueError("la tarea no cabe entera en su ventana")
         if self.plazo_duro and self.hora_plazo is None:
             raise ValueError("un plazo duro necesita una hora de plazo")
+        if self.hora_plazo is not None and hora_a_franja(self.hora_plazo) < 1:
+            raise ValueError("el plazo debe ser posterior al inicio del día")
         return self
 
 
