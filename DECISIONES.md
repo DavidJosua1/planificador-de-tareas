@@ -50,3 +50,14 @@ Cada entrada dice el contexto, las alternativas, qué se eligió y por qué. Lo 
   4. Abre cada uno y mira sus notificaciones: la primera debería decir 10 minutos antes y la segunda 1 hora antes. Si ves otra cosa (ninguna, o la predeterminada del calendario), Google no respeta el `VALARM`.
   5. Para limpiar, elimina el calendario "Prueba planificador".
 - Si no los respeta, el selector "Recordatorio" del diálogo de exportación sobra y conviene cambiarlo por un aviso de que se configuran en Google.
+
+### D7. Cómo se trata la dirección secreta de Google Calendar
+- **Contexto:** la dirección da acceso de lectura al calendario entero.
+- **Alternativas:** cifrarla (la biblioteca estándar no trae cifrado y la clave viviría al lado); no guardarla nunca; guardarla solo si se pide.
+- **Elegí:** guardarla solo si marcas "Recordarla en este equipo", en la tabla `ajustes` de tu base local. El campo es de tipo contraseña, la app no la vuelve a mostrar, "Olvidar la dirección" la borra y ningún error la incluye (hay tests). Solo se acepta `https://calendar.google.com/calendar/ical/...` y no se siguen redirecciones.
+- **Ten en cuenta:** dentro de la base está **en texto plano**. La base y sus copias `.bak` están en `.gitignore`, pero si compartes ese archivo, compartes la dirección. La descarga real desde Google no se probó (no uso tu cuenta): los tests la simulan.
+
+### D8. Qué se importa de un calendario
+- **Contexto:** iCal admite mucho más de lo que el planificador modela.
+- **Elegí:** repeticiones semanales y diarias (con fecha de fin o número de veces) pasan a eventos fijos; lo puntual, a evento de su día. Se redondea a medias horas y se recorta a 06:00-22:00, diciéndolo en la vista previa. Mensuales, cada dos semanas, de todo el día y cambios a una sola fecha no se importan y se listan con su motivo. Lo pasado solo se cuenta. Importar dos veces no duplica, y algo que choca con un evento que ya tienes no entra.
+- **Por qué:** principios 1, 2 y 3.
