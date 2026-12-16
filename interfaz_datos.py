@@ -248,7 +248,11 @@ def seccion_recurrentes() -> None:
 # Qué diálogo está abierto se guarda en la sesión como (sección, acción, id, n).
 # `n` cambia en cada apertura, así los campos no arrastran lo de la vez anterior.
 
-ACCIONES = ["Abrir", "Editar", "Eliminar"]
+ACCIONES = ["Editar", "Eliminar"]
+TIPOS_DE_EVENTO = {
+    "ocupado": "Ocupado (clase, trabajo, cita)",
+    "pausa": "Pausa (almuerzo, descanso)",
+}
 
 
 def abrir_dialogo(seccion: str, accion: str, id_: Any = None) -> None:
@@ -304,23 +308,28 @@ def _formulario_de_evento(actual: EventoSemanal | None, n: int) -> None:
         key=f"{p}_nombre",
         placeholder="Clase, trabajo, almuerzo, cita…",
     )
-    dia = st.selectbox(
-        "Día de la semana",
+    dias = st.multiselect(
+        "Días de la semana",
         range(7),
-        actual.dia_semana if actual else hoy.weekday(),
+        sorted(actual.dias_semana) if actual else [],
         format_func=lambda d: vista.DIAS_SEMANA[d],
-        key=f"{p}_dia",
+        key=f"{p}_dias",
+        placeholder="Elige uno o más días",
     )
     a, b = st.columns(2)
     inicio = a.time_input(
         "Inicio", actual.inicio if actual else time(8), step=MEDIA_HORA, key=f"{p}_inicio"
     )
     fin = b.time_input("Fin", actual.fin if actual else time(10), step=MEDIA_HORA, key=f"{p}_fin")
-    descanso = st.checkbox(
-        "Cuenta como descanso",
-        actual.descanso if actual else False,
-        key=f"{p}_descanso",
-        help="Para el almuerzo u otra pausa: corta el tope de 3 h de trabajo seguido.",
+    opciones = list(TIPOS_DE_EVENTO)
+    tipo = st.selectbox(
+        "Tipo",
+        opciones,
+        opciones.index(actual.tipo) if actual else None,
+        format_func=TIPOS_DE_EVENTO.get,
+        key=f"{p}_tipo",
+        placeholder="Elige un tipo",
+        help="Una pausa corta el tope de 3 h de trabajo seguido. Un evento ocupado, no.",
     )
     desde = hasta = None
     a, b = st.columns(2)
@@ -347,33 +356,37 @@ def _formulario_de_evento(actual: EventoSemanal | None, n: int) -> None:
         cerrar_dialogo()
         st.rerun()
     if guardar.button("Guardar", type="primary", key=f"{p}_guardar"):
-        _aplicar_y_cerrar(
-            lambda: Almacen().guardar(
-                EventoSemanal(
-                    id=actual.id if actual else None,
-                    nombre=nombre,
-                    dia_semana=dia,
-                    inicio=inicio,
-                    fin=fin,
-                    vigente_desde=desde,
-                    vigente_hasta=hasta,
-                    descanso=descanso,
-                )
-            )
+        _aplicar_y_cerrar(lambda: _guardar_evento(actual, nombre, dias, inicio, fin, tipo, desde, hasta))
+
+
+def _guardar_evento(
+    actual: EventoSemanal | None,
+    nombre: str,
+    dias: list[int],
+    inicio: time,
+    fin: time,
+    tipo: str | None,
+    desde: date | None,
+    hasta: date | None,
+) -> None:
+    if not nombre.strip():
+        raise ValueError("ponle un nombre al evento")
+    if not dias:
+        raise ValueError("elige al menos un día de la semana")
+    if tipo is None:
+        raise ValueError("elige el tipo de evento")
+    Almacen().guardar(
+        EventoSemanal(
+            id=actual.id if actual else None,
+            nombre=nombre,
+            dias_semana=dias,
+            inicio=inicio,
+            fin=fin,
+            tipo=tipo,
+            vigente_desde=desde,
+            vigente_hasta=hasta,
         )
-
-
-def _ver_evento(evento: EventoSemanal) -> None:
-    st.markdown(f"**{vista.DIAS_SEMANA[evento.dia_semana]}**, {evento.inicio:%H:%M} a {evento.fin:%H:%M}")
-    st.write(f"Vigencia: {vista.texto_de_vigencia(evento).lower()}")
-    st.write("Cuenta como descanso." if evento.descanso else "Cuenta como trabajo.")
-    editar, cerrar, _ = st.columns([1, 1, 2])
-    if editar.button("Editar", type="primary", key="ver_evento_editar"):
-        abrir_dialogo("eventos", "Editar", evento.id)
-        st.rerun()
-    if cerrar.button("Cerrar", key="ver_evento_cerrar"):
-        cerrar_dialogo()
-        st.rerun()
+    )
 
 
 def _eliminar_evento(evento: EventoSemanal) -> None:
@@ -396,8 +409,6 @@ def _mostrar_dialogo_de_eventos(por_id: dict[int | None, EventoSemanal]) -> None
     evento = por_id.get(id_)
     if evento is None:  # se eliminó mientras tanto
         cerrar_dialogo()
-    elif accion == "Abrir":
-        _dialogo(evento.nombre, lambda: _ver_evento(evento))
     elif accion == "Editar":
         _dialogo("Editar evento", lambda: _formulario_de_evento(evento, n))
     elif accion == "Eliminar":
@@ -406,7 +417,7 @@ def _mostrar_dialogo_de_eventos(por_id: dict[int | None, EventoSemanal]) -> None
 
 def seccion_eventos_fijos() -> None:
     eventos = sorted(
-        Almacen().listar(EventoSemanal), key=lambda e: (e.dia_semana, e.inicio, e.id or 0)
+        Almacen().listar(EventoSemanal), key=lambda e: (min(e.dias_semana), e.inicio, e.id or 0)
     )
     st.write("Lo que ocupa la misma hora cada semana. Aparece solo en «Mi día».")
     st.button(
@@ -419,10 +430,9 @@ def seccion_eventos_fijos() -> None:
             nombre, cuando, vigencia, menu = st.columns(
                 [4, 3, 4, 1], vertical_alignment="center"
             )
-            nombre.markdown(f"**{evento.nombre}**" + (" · descanso" if evento.descanso else ""))
-            cuando.write(
-                f"{vista.DIAS_SEMANA[evento.dia_semana]} {evento.inicio:%H:%M}-{evento.fin:%H:%M}"
-            )
+            nombre.markdown(f"**{evento.nombre}**" + (" · pausa" if evento.tipo == "pausa" else ""))
+            dias = vista.dias_en_palabras(evento.dias_semana)
+            cuando.write(f"{dias[0].upper()}{dias[1:]}, {evento.inicio:%H:%M}-{evento.fin:%H:%M}")
             vigencia.write(vista.texto_de_vigencia(evento))
             menu_de_fila(menu, "eventos", evento.id)
     _mostrar_dialogo_de_eventos({e.id: e for e in eventos})

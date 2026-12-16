@@ -27,7 +27,8 @@ def recurrente(base: Almacen, nombre: str = "Repaso", **campos) -> Recurrente:
 
 def clase(base: Almacen, nombre: str = "Cálculo", **campos) -> EventoSemanal:
     valores = {
-        "dia_semana": 0,
+        "dias_semana": {0},
+        "tipo": "ocupado",
         "inicio": time(8),
         "fin": time(10),
         "vigente_desde": date(2026, 8, 1),
@@ -44,7 +45,7 @@ def test_con_la_base_vacia_el_dia_esta_vacio(base: Almacen) -> None:
 def test_cada_dia_recibe_solo_lo_suyo(base: Almacen, dia_semana: int) -> None:
     for d in range(7):
         recurrente(base, f"tarea {d}", dias_semana={d})
-        clase(base, f"clase {d}", dia_semana=d)
+        clase(base, f"clase {d}", dias_semana={d})
     datos = armar_dia(LUNES + timedelta(days=dia_semana), base)
     assert [t["nombre"] for t in datos["tareas"]] == [f"tarea {dia_semana}"]
     assert [e["nombre"] for e in datos["eventos"]] == [f"clase {dia_semana}"]
@@ -217,7 +218,8 @@ def test_avisa_si_una_tarea_a_mano_no_cabe_entre_las_clases(
 def _manana_larga(base: Almacen, descanso: bool) -> Dia:
     """Trabajo de 10 a 13, almuerzo de 13 a 14 y un repaso que solo puede ir a las 14."""
     clase(base, "Trabajo", inicio=time(10), fin=time(13))
-    clase(base, "Almuerzo", inicio=time(13), fin=time(14), descanso=descanso)
+    clase(base, "Almuerzo", inicio=time(13), fin=time(14),
+          tipo="pausa" if descanso else "ocupado")
     recurrente(base, desde=time(14), hasta=time(15), hora_plazo=time(18))
     return Dia.model_validate(armar_dia(LUNES, base))
 
@@ -254,19 +256,25 @@ def test_el_riesgo_no_alarga_el_descanso(base: Almacen) -> None:
 
 
 def test_un_descanso_fuera_del_dia_no_lo_vuelve_infactible(base: Almacen) -> None:
-    clase(base, "Cena", inicio=time(22, 30), fin=time(23, 30), descanso=True)
+    clase(base, "Cena", inicio=time(22, 30), fin=time(23, 30), tipo="pausa")
     datos = armar_dia(LUNES, base)
     assert datos["tareas"] == []
     assert [e["nombre"] for e in datos["eventos"]] == ["Cena"]
 
 
 def test_un_descanso_que_pasa_el_final_del_dia_se_recorta(base: Almacen) -> None:
-    clase(base, "Cena", inicio=time(21, 30), fin=time(22, 30), descanso=True)
+    clase(base, "Cena", inicio=time(21, 30), fin=time(22, 30), tipo="pausa")
     assert armar_dia(LUNES, base)["tareas"][0]["ventanas"] == [[31, 32]]
 
 
 def test_un_descanso_quitado_del_dia_no_vuelve(base: Almacen) -> None:
-    clase(base, "Almuerzo", descanso=True)
+    clase(base, "Almuerzo", tipo="pausa")
     antes = armar_dia(LUNES, base)
     base.registrar_cambios(LUNES, antes, {**antes, "tareas": []})
     assert armar_dia(LUNES, base)["tareas"] == []
+
+
+def test_un_evento_de_varios_dias_aparece_en_cada_uno(base: Almacen) -> None:
+    clase(base, "Almuerzo", dias_semana={0, 2, 4}, tipo="pausa")
+    presentes = [bool(armar_dia(LUNES + timedelta(days=d), base)["tareas"]) for d in range(7)]
+    assert presentes == [True, False, True, False, True, False, False]

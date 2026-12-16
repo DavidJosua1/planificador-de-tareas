@@ -321,13 +321,13 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 2. ✅ Paso 2: `rutina.py`.
 3. ✅ Paso 3: primera versión de las pestañas y de "Mi día".
 4. **Etapa A — usabilidad** (hechos: A1 migración al esquema 2, A2 cambios a mano por fecha y A3 eventos fijos):
-   - "Clases" pasa a ser **Eventos fijos**, con vigencia (desde/hasta) opcional. Un evento puede contar como descanso (almuerzo): como los eventos cuentan como trabajo para el tope, ese llega al día como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers;
+   - "Clases" pasa a ser **Eventos fijos**, con vigencia (desde/hasta) opcional y uno o varios días de la semana. Todo evento tiene un tipo, *ocupado* (clase, trabajo, cita) o *pausa* (almuerzo, descanso): como los eventos cuentan como trabajo para el tope, uno de pausa llega al día como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers;
    - plantillas y recurrentes se unen en **Tareas guardadas**, con repetición (nunca o días de la semana) y horario (fijo, flexible u opcional). Las opcionales son sugerencias del día que se agregan ajustando la hora. La migración conserva lo ya guardado;
    - los campos de ventana, vigencia y plazo solo aparecen con su casilla marcada; sin selectores de una sola opción;
    - ningún texto asume que el usuario tiene clases: se habla de eventos fijos (clases, trabajo, almuerzo, citas) y de tareas guardadas. Sin selector "¿Qué quieres hacer?";
    - los formularios no aparecen por defecto: un botón ("Nuevo evento", "Nueva tarea") abre un `st.dialog` solo con ese formulario;
-   - cada fila (eventos en A3, tareas guardadas en A4, tareas del día en A5) tiene un menú "⋯" (`st.menu_button`) con Abrir, Editar y Eliminar. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
-   - en el riesgo y en el gráfico, un evento que cuenta como descanso se trata como evento fijo: no se le simula la duración;
+   - cada fila (eventos en A3, tareas guardadas en A4, tareas del día en A5) tiene un menú "⋯" (`st.menu_button`) solo con Editar y Eliminar. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
+   - en el riesgo y en el gráfico, un evento de pausa se trata como evento fijo: no se le simula la duración;
    - "Agregar tarea" permite partir de una tarea guardada;
    - **las tareas agregadas a mano nunca se borran** al rearmar el día, cambiar de fecha o de origen ni reiniciar la app: se guardan por fecha. Si chocan con lo guardado, se avisa.
 5. **Etapa B — días guardados y calendario**:
@@ -347,7 +347,7 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 - Interfaz: pestañas para gestionar lo guardado y el historial, y un botón "Marcar como hecha" que pide la duración real.
 - **Aceptación**:
   - lo guardado sigue ahí tras reiniciar la app, incluidas las tareas agregadas a mano;
-  - un evento que cuenta como descanso corta una racha de trabajo;
+  - un evento de tipo pausa corta una racha de trabajo;
   - un plan guardado se vuelve a abrir idéntico;
   - armar un lunes incluye las recurrentes y clases del lunes y ninguna de otro día;
   - marcar la misma tarea dos veces deja un solo registro, y se puede deshacer;

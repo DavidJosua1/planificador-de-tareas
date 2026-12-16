@@ -268,11 +268,20 @@ def texto_de_vigencia(evento: EventoSemanal) -> str:
     return "Siempre"
 
 
+def dias_en_palabras(dias: Collection[int], plural: bool = False) -> str:
+    """Los días de la semana como se dirían: "lunes, martes y jueves"."""
+    nombres = [DIAS_SEMANA[d].lower() for d in sorted(dias)]
+    if plural:
+        nombres = [n if n.endswith("s") else f"{n}s" for n in nombres]
+    if len(nombres) < 2:
+        return "".join(nombres)
+    return f"{', '.join(nombres[:-1])} y {nombres[-1]}"
+
+
 def efecto_de_eliminar(evento: EventoSemanal) -> str:
     """Qué deja de pasar si se elimina el evento."""
-    dia = DIAS_SEMANA[evento.dia_semana].lower()
-    plural = dia if dia.endswith("s") else f"{dia}s"
-    texto = f"«{evento.nombre}» se quita de todos los {plural}"
+    dias = dias_en_palabras(evento.dias_semana, plural=True)
+    texto = f"«{evento.nombre}» se quita de todos los {dias}"
     vigencia = texto_de_vigencia(evento)
     if vigencia != "Siempre":
         texto += f" ({vigencia[0].lower()}{vigencia[1:]})"

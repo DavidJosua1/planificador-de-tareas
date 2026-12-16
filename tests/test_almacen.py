@@ -28,7 +28,8 @@ def base(ruta: Path) -> Almacen:
 def clase(**campos) -> EventoSemanal:
     valores = {
         "nombre": "Cálculo",
-        "dia_semana": 0,
+        "dias_semana": {0},
+        "tipo": "ocupado",
         "inicio": time(8),
         "fin": time(10),
         "vigente_desde": date(2026, 8, 1),
@@ -138,7 +139,7 @@ def test_la_migracion_conserva_todo(ruta: Path) -> None:
             dias_semana={0}, activa=False,
         ),
     ]
-    assert base.listar(EventoSemanal) == [clase(id=2, dia_semana=1)]
+    assert base.listar(EventoSemanal) == [clase(id=2, dias_semana={1})]
     assert base.hechas() == [hecha()]
 
 
@@ -290,7 +291,9 @@ def test_recurrentes_invalidas(campos: dict) -> None:
     [
         {"fin": time(8)},
         {"inicio": time(5)},
-        {"dia_semana": 7},
+        {"dias_semana": {7}},
+        {"dias_semana": set()},
+        {"tipo": "otro"},
         {"vigente_hasta": date(2026, 7, 1)},
         # De martes a viernes: no contiene ningún lunes.
         {"vigente_desde": date(2026, 12, 15), "vigente_hasta": date(2026, 12, 18)},
@@ -333,7 +336,7 @@ def test_rechaza_clases_solapadas(base: Almacen, campos: dict) -> None:
     "campos",
     [
         {"inicio": time(10), "fin": time(12)},
-        {"dia_semana": 1},
+        {"dias_semana": {1}},
         {"vigente_desde": date(2027, 3, 1), "vigente_hasta": date(2027, 7, 1)},
     ],
     ids=["consecutiva", "otro_dia", "otro_semestre"],
@@ -427,12 +430,38 @@ def test_vigencia_opcional(
     assert clase(vigente_desde=desde, vigente_hasta=hasta).vigente_en(fecha) is vigente
 
 
-def test_se_guardan_la_vigencia_vacia_y_el_descanso(ruta: Path) -> None:
+def test_se_guardan_la_vigencia_vacia_el_tipo_y_varios_dias(ruta: Path) -> None:
     guardado = Almacen(ruta).guardar(
-        clase(nombre="Almuerzo", vigente_desde=None, vigente_hasta=None, descanso=True)
+        clase(
+            nombre="Almuerzo", dias_semana={0, 1, 2, 3, 4}, tipo="pausa",
+            vigente_desde=None, vigente_hasta=None,
+        )
     )
     assert Almacen(ruta).listar(EventoSemanal) == [guardado]
-    assert guardado.descanso
+
+
+def test_un_tipo_es_obligatorio() -> None:
+    with pytest.raises(ValidationError, match="tipo"):
+        EventoSemanal(nombre="x", dias_semana={0}, inicio=time(8), fin=time(9))
+
+
+@pytest.mark.parametrize(("dias", "choca"), [({0, 2}, True), ({1, 3}, False), ({4, 0}, True)])
+def test_choques_entre_eventos_de_varios_dias(dias: set[int], choca: bool) -> None:
+    assert clase(dias_semana={0, 5}).choca_con(clase(dias_semana=dias)) is choca
+
+
+@pytest.mark.parametrize(("descanso", "tipo"), [(0, "ocupado"), (1, "pausa")])
+def test_la_migracion_al_esquema_3_convierte_el_descanso_en_tipo(
+    ruta: Path, descanso: int, tipo: str
+) -> None:
+    base_v1(ruta)
+    with closing(sqlite3.connect(ruta, isolation_level=None)) as conexion:
+        for sentencia in modulo._MIGRACION_V2:
+            conexion.execute(sentencia)
+        conexion.execute("UPDATE clases SET descanso = ?", (descanso,))
+    assert Almacen(ruta).listar(EventoSemanal) == [clase(id=2, dias_semana={1}, tipo=tipo)]
+    with closing(sqlite3.connect(ruta.with_name("prueba.db.v2.bak"))) as copia:
+        assert copia.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 @pytest.mark.parametrize(

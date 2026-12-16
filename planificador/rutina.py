@@ -78,7 +78,7 @@ def _pausa(evento: Datos, num_franjas: int) -> Datos | None:
 
 
 def es_pausa(tarea: Datos) -> bool:
-    """Si esta tarea del día es en realidad un evento fijo que cuenta como descanso."""
+    """Si esta tarea del día es en realidad un evento fijo de tipo pausa."""
     return (
         tarea["id"].startswith(_PREFIJO_EVENTO)
         and tarea.get("categoria") == _CATEGORIA_DESCANSO
@@ -171,7 +171,7 @@ def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
                 f"«{choque['nombre']}», que agregaste a mano."
             )
             continue
-        pausa = _pausa(evento, num_franjas) if semanal.descanso else None
+        pausa = _pausa(evento, num_franjas) if semanal.tipo == "pausa" else None
         if pausa is None:
             eventos.append(evento)
         else:

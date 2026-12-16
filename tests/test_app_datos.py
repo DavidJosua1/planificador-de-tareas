@@ -117,7 +117,10 @@ def test_borrar(seccion: str, elemento) -> None:
 
 
 def evento_guardado(**campos) -> EventoSemanal:
-    valores = {"nombre": "Trabajo", "dia_semana": 1, "inicio": time(9), "fin": time(12)}
+    valores = {
+        "nombre": "Trabajo", "dias_semana": {1}, "tipo": "ocupado",
+        "inicio": time(9), "fin": time(12),
+    }
     return Almacen().guardar(EventoSemanal(**{**valores, **campos}))
 
 
@@ -143,14 +146,38 @@ def test_el_formulario_de_evento_no_aparece_hasta_pedirlo(app: AppTest) -> None:
     assert [t for t in app.text_input if (t.key or "").startswith("evento_guardado_")]
 
 
+def llenar_evento(app: AppTest, nombre: str, dias: list[int], tipo: str | None) -> AppTest:
+    app.text_input(key=campo_de_evento(app, "nombre")).set_value(nombre)
+    app.multiselect(key=campo_de_evento(app, "dias")).set_value(dias)
+    if tipo:
+        app.selectbox(key=campo_de_evento(app, "tipo")).set_value(tipo)
+    return pulsar(app, "Guardar")
+
+
 def test_crear_un_evento_sin_vigencia(app: AppTest) -> None:
-    app = pulsar(app, "Nuevo evento")
-    app.text_input(key=campo_de_evento(app, "nombre")).set_value("Trabajo")
-    app = pulsar(app, "Guardar")
+    app = llenar_evento(pulsar(app, "Nuevo evento"), "Trabajo", [0], "ocupado")
     (guardado,) = Almacen().listar(EventoSemanal)
     assert guardado.nombre == "Trabajo"
     assert (guardado.vigente_desde, guardado.vigente_hasta) == (None, None)
     assert "dialogo" not in app.session_state
+
+
+def test_crear_un_evento_de_varios_dias(app: AppTest) -> None:
+    llenar_evento(pulsar(app, "Nuevo evento"), "Almuerzo", [0, 1, 2, 3, 4], "pausa")
+    (guardado,) = Almacen().listar(EventoSemanal)
+    assert (guardado.dias_semana, guardado.tipo) == ({0, 1, 2, 3, 4}, "pausa")
+
+
+@pytest.mark.parametrize(
+    ("dias", "tipo", "mensaje"),
+    [([0], None, "elige el tipo de evento"), ([], "ocupado", "elige al menos un día")],
+)
+def test_el_tipo_y_los_dias_son_obligatorios(
+    app: AppTest, dias: list[int], tipo: str | None, mensaje: str
+) -> None:
+    app = llenar_evento(pulsar(app, "Nuevo evento"), "Trabajo", dias, tipo)
+    assert any(mensaje in e.value for e in app.error)
+    assert Almacen().listar(EventoSemanal) == []
 
 
 def test_las_fechas_de_vigencia_solo_aparecen_con_su_casilla(app: AppTest) -> None:
@@ -162,37 +189,28 @@ def test_las_fechas_de_vigencia_solo_aparecen_con_su_casilla(app: AppTest) -> No
 
 
 def test_un_evento_que_se_solapa_deja_el_dialogo_abierto() -> None:
-    evento_guardado(dia_semana=date.today().weekday(), inicio=time(8), fin=time(10))
-    app = pulsar(abrir(), "Nuevo evento")
-    app.text_input(key=campo_de_evento(app, "nombre")).set_value("Cita")
-    app = pulsar(app, "Guardar")
+    evento_guardado(dias_semana={1}, inicio=time(8), fin=time(10))
+    app = llenar_evento(pulsar(abrir(), "Nuevo evento"), "Cita", [1], "ocupado")
     assert any("se solapa con 'Trabajo'" in e.value for e in app.error)
     assert "dialogo" in app.session_state
     assert len(Almacen().listar(EventoSemanal)) == 1
 
 
 def test_editar_abre_el_dialogo_lleno_y_no_crea_otro() -> None:
-    guardado = evento_guardado(descanso=True, vigente_hasta=date(2030, 1, 31))
+    guardado = evento_guardado(tipo="pausa", vigente_hasta=date(2030, 1, 31))
     app = menu(abrir(), guardado.id, "Editar")
     assert app.text_input(key=campo_de_evento(app, "nombre")).value == "Trabajo"
-    assert app.checkbox(key=campo_de_evento(app, "descanso")).value is True
+    assert app.selectbox(key=campo_de_evento(app, "tipo")).value == "pausa"
     assert app.date_input(key=campo_de_evento(app, "hasta")).value == date(2030, 1, 31)
     app.text_input(key=campo_de_evento(app, "nombre")).set_value("Oficina")
     pulsar(app, "Guardar")
     assert Almacen().listar(EventoSemanal) == [guardado.model_copy(update={"nombre": "Oficina"})]
 
 
-def test_abrir_muestra_el_evento_sin_formulario() -> None:
-    guardado = evento_guardado()
-    app = menu(abrir(), guardado.id, "Abrir")
-    assert any("09:00 a 12:00" in m.value for m in app.markdown)
-    assert "Guardar" not in etiquetas(app)
-
-
-def test_de_abrir_se_pasa_a_editar() -> None:
-    guardado = evento_guardado()
-    app = pulsar(menu(abrir(), guardado.id, "Abrir"), "Editar")
-    assert app.session_state["dialogo"][:3] == ("eventos", "Editar", guardado.id)
+def test_el_menu_solo_tiene_editar_y_eliminar() -> None:
+    evento_guardado()
+    menus = abrir().get("menu_button")
+    assert [list(m.options) for m in menus] == [["Editar", "Eliminar"]]
 
 
 def test_eliminar_pide_confirmacion_y_dice_que_afecta() -> None:
@@ -218,7 +236,7 @@ def test_no_hay_selector_de_que_hacer_con_los_eventos() -> None:
 
 
 def test_un_descanso_se_ve_como_evento_y_no_como_tarea() -> None:
-    evento_guardado(nombre="Almuerzo", dia_semana=0, inicio=time(13), fin=time(14), descanso=True)
+    evento_guardado(nombre="Almuerzo", dias_semana={0}, inicio=time(13), fin=time(14), tipo="pausa")
     recurrente()
     app = abrir_mi_dia(abrir())
     assert list(tabla(app, "Evento fijo")["Evento fijo"]) == ["Almuerzo"]
@@ -325,7 +343,7 @@ def test_avisa_si_un_evento_a_mano_choca_con_una_clase() -> None:
     app.time_input(key=f"{p}_inicio").set_value(time(9))
     app.time_input(key=f"{p}_fin").set_value(time(11))
     app = pulsar(app, "Agregar evento")
-    Almacen().guardar(EventoSemanal(nombre="Cálculo", dia_semana=0, inicio=time(8), fin=time(10),
+    Almacen().guardar(EventoSemanal(nombre="Cálculo", dias_semana={0}, tipo="ocupado", inicio=time(8), fin=time(10),
                             vigente_desde=date(2026, 8, 1), vigente_hasta=date(2026, 12, 31)))
     app.run()
     assert not app.exception

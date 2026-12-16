@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import date, time, timedelta
 from pathlib import Path
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 from pydantic import Field, field_validator, model_validator
 
@@ -31,7 +31,7 @@ from planificador.tiempo import hora_a_franja
 
 VARIABLE_RUTA = "PLANIFICADOR_BD"
 RUTA_PREDETERMINADA = Path(__file__).resolve().parent.parent / "datos" / "planificador.db"
-VERSION_ESQUEMA = 2
+VERSION_ESQUEMA = 3
 
 # Una base nueva se crea con el esquema 1 y pasa por las mismas migraciones que
 # una antigua: así hay un solo camino hasta el esquema actual.
@@ -141,6 +141,37 @@ _MIGRACION_V2 = (
     "PRAGMA user_version = 2",
 )
 
+# Esquema 3: un evento fijo puede tocar varios días de la semana, y la marca de
+# descanso pasa a ser su tipo.
+_MIGRACION_V3 = (
+    "ALTER TABLE clases RENAME TO clases_v2",
+    """CREATE TABLE clases (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre        TEXT    NOT NULL,
+        dias_semana   TEXT    NOT NULL,
+        inicio        TEXT    NOT NULL,
+        fin           TEXT    NOT NULL,
+        vigente_desde TEXT,
+        vigente_hasta TEXT,
+        tipo          TEXT    NOT NULL CHECK (tipo IN ('ocupado', 'pausa'))
+    )""",
+    """INSERT INTO clases
+    SELECT id, nombre, CAST(dia_semana AS TEXT), inicio, fin, vigente_desde, vigente_hasta,
+           CASE WHEN descanso THEN 'pausa' ELSE 'ocupado' END
+    FROM clases_v2""",
+    # Los ids borrados siguen sin reutilizarse.
+    """UPDATE sqlite_sequence
+    SET seq = MAX(seq, (SELECT seq FROM sqlite_sequence WHERE name = 'clases_v2'))
+    WHERE name = 'clases'
+      AND EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'clases_v2')""",
+    """INSERT INTO sqlite_sequence (name, seq)
+    SELECT 'clases', seq FROM sqlite_sequence
+    WHERE name = 'clases_v2'
+      AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'clases')""",
+    "DROP TABLE clases_v2",
+    "PRAGMA user_version = 3",
+)
+
 # Lo que se cambió a mano en una fecha: lo agregado (con sus datos, en el formato
 # de los JSON) y lo guardado que se quitó solo de ese día.
 _ESQUEMA_A_MANO = """
@@ -213,20 +244,20 @@ class Recurrente(Plantilla):
 
 
 class EventoSemanal(ModeloBase):
-    """Evento fijo de cada semana: clase, trabajo, almuerzo, cita.
+    """Evento fijo de cada semana, en uno o varios días.
 
-    La vigencia es opcional y sus fechas están incluidas. Con `descanso`, el evento
-    cuenta como pausa y no como trabajo.
+    La vigencia es opcional y sus fechas están incluidas. Un evento de tipo "pausa"
+    (almuerzo, descanso) no cuenta como trabajo; uno "ocupado", sí.
     """
 
     id: int | None = None
     nombre: Nombre
-    dia_semana: DiaSemana
+    dias_semana: Annotated[frozenset[DiaSemana], Field(min_length=1)]
     inicio: time
     fin: time
+    tipo: Literal["ocupado", "pausa"]
     vigente_desde: date | None = None
     vigente_hasta: date | None = None
-    descanso: bool = False
 
     @field_validator("nombre", mode="before")
     @classmethod
@@ -239,26 +270,24 @@ class EventoSemanal(ModeloBase):
             raise ValueError("el evento debe terminar después de empezar")
         if hora_a_franja(self.inicio) < 0:
             raise ValueError("el evento empieza antes del inicio del día")
-        desde, hasta = self.vigente_desde, self.vigente_hasta
-        if desde and hasta and _primera_fecha(self.dia_semana, desde) > hasta:
+        if not _ocurre_alguna_vez(self.dias_semana, self.vigente_desde, self.vigente_hasta):
             raise ValueError("la vigencia no contiene ningún día de ese evento")
         return self
 
     def vigente_en(self, fecha: date) -> bool:
         """Si el evento ocurre en esa fecha."""
         return (
-            fecha.weekday() == self.dia_semana
+            fecha.weekday() in self.dias_semana
             and (self.vigente_desde is None or self.vigente_desde <= fecha)
             and (self.vigente_hasta is None or fecha <= self.vigente_hasta)
         )
 
     def choca_con(self, otro: "EventoSemanal") -> bool:
         """Si algún día ambos ocupan una misma franja, con el redondeo de `Dia`."""
-        if self.dia_semana != otro.dia_semana:
-            return False
         inicios = [f for f in (self.vigente_desde, otro.vigente_desde) if f]
         finales = [f for f in (self.vigente_hasta, otro.vigente_hasta) if f]
-        if inicios and finales and _primera_fecha(self.dia_semana, max(inicios)) > min(finales):
+        comunes = self.dias_semana & otro.dias_semana
+        if not _ocurre_alguna_vez(comunes, max(inicios, default=None), min(finales, default=None)):
             return False
         return hora_a_franja(self.inicio) < hora_a_franja(
             otro.fin, redondeo="arriba"
@@ -275,6 +304,13 @@ class Hecha(ModeloBase):
     estimada: Annotated[int, Field(ge=1)]
     real: Annotated[float, Field(gt=0, allow_inf_nan=False)]  # en franjas, admite fracciones
     origen: str = "manual"
+
+
+def _ocurre_alguna_vez(dias: frozenset[int], desde: date | None, hasta: date | None) -> bool:
+    """Si alguno de esos días de la semana cae entre las dos fechas (None: sin límite)."""
+    if desde is None or hasta is None:
+        return bool(dias)
+    return any(_primera_fecha(d, desde) <= hasta for d in dias)
 
 
 def _primera_fecha(dia_semana: int, desde: date) -> date:
@@ -321,7 +357,7 @@ def _a_columna(valor: Any) -> Any:
 def _desde_fila(tipo: type[Guardable], fila: sqlite3.Row) -> Guardable:
     # La tabla puede tener columnas que este tipo no usa.
     datos = {campo: fila[campo] for campo in tipo.model_fields}
-    if tipo is Recurrente:
+    if "dias_semana" in datos:
         datos["dias_semana"] = datos["dias_semana"].split(",")
     return tipo.model_validate(datos)
 
@@ -341,14 +377,18 @@ class Almacen:
         if version < 1:
             with closing(sqlite3.connect(self.ruta)) as conexion:
                 conexion.executescript(_ESQUEMA_V1)
-        elif version == 1:
+        elif version < VERSION_ESQUEMA:
             self._respaldar(version)
-        if version < 2:
+        if version < VERSION_ESQUEMA:
             with self._transaccion() as conexion:
-                # Se vuelve a mirar con la escritura tomada: otro hilo pudo migrar.
-                if conexion.execute("PRAGMA user_version").fetchone()[0] == 1:
-                    for sentencia in _MIGRACION_V2:
-                        conexion.execute(sentencia)
+                # Se mira con la escritura tomada: otro hilo pudo migrar. Todas las
+                # migraciones pendientes van en la misma transacción.
+                actual = conexion.execute("PRAGMA user_version").fetchone()[0]
+                migraciones = ((2, _MIGRACION_V2), (3, _MIGRACION_V3))
+                for destino, sentencias in migraciones:
+                    if actual < destino:
+                        for sentencia in sentencias:
+                            conexion.execute(sentencia)
         with closing(sqlite3.connect(self.ruta)) as conexion:
             conexion.executescript(_ESQUEMA_A_MANO)
 
