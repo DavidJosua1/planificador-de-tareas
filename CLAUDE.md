@@ -418,14 +418,6 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 - **Preferencias** (`preferencias.py`): media móvil exponencial (α = 0,15) sobre `w_energia`, `w_prioridad` y `w_descanso`, acotada a [0,5; 2], con `w_energia >= w_prioridad`. Aprende solo de cambios de plan que se guardaron, se aplica solo en «Mi día» y en la semana, y se puede apagar u olvidar. Reemplaza el "sin ajustar los pesos" del diseño original, por decisión del usuario (`DECISIONES.md`, D11).
 - Reglas estadísticas transparentes, sin LLM.
 
-## Trabajo en curso: informe final APA 7 (avance del 16 de diciembre de 2026)
-
-- **Hecho:** `docs/INFORME.md` está redactado completo (portada con el nombre, resumen, secciones hasta Conclusiones y 22 referencias verificadas) y `docs/figuras/arquitectura.png` está generada. El usuario vio el índice y pidió continuar con el Word.
-- **Quedé en:** generar `docs/Informe_Planificador.docx`. **El Word todavía no existe.**
-- **Script:** `E:\documentos\proyectoADA_informe_tmp\generar.py`, fuera del repo, escrito pero **nunca ejecutado**. Uso: `python generar.py docs/INFORME.md docs/Informe_Planificador.docx`, con un entorno virtual fuera del proyecto que tenga `python-docx` (no agregarlo a `requirements.txt`). En la misma carpeta está `diagrama.py`, que regenera la figura 1 con el `.venv` del proyecto.
-- **Falta:** ejecutar el script, abrir el Word y revisar el formato APA 7 (también las fórmulas, tablas, figuras y la figura 1 tras mover la etiqueta «no caben», que no se volvió a mirar) y hacer el commit final. Al terminar, borrar esta sección.
-- **Avisos ya dados al usuario:** Holm (1979) no tiene DOI y conviene abrir su enlace de JSTOR; Cormen va con la URL de Penguin Random House; `EVIDENCIA.md` tiene cifras de tests viejas (hoy: 3839 pasan, 48 se omiten).
-
 ## Comandos
 
 ```bash
