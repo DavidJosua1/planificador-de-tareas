@@ -17,6 +17,7 @@ import interfaz_calendario
 import interfaz_dia
 import interfaz_hechas
 import interfaz_plan
+import interfaz_propuestas
 import interfaz_reparto
 import interfaz_semana
 from planificador import presentacion as vista
@@ -76,6 +77,7 @@ def acciones_de_la_semana(dias: list) -> None:
     interfaz_hechas.boton_de_semana(dias)
     interfaz_calendario.botones(dias)
     interfaz_reparto.seccion()
+    interfaz_propuestas.seccion()
 
 
 def al_cambiar_de_dia() -> None:
@@ -462,6 +464,7 @@ def principal() -> None:
     interfaz_hechas.mostrar_dialogo()
     interfaz_calendario.mostrar_dialogo()
     interfaz_reparto.mostrar_dialogo(factores_de_la_semana(factores))
+    interfaz_propuestas.mostrar_dialogo(factores_de_la_semana(factores))
     for pestana, nombre in zip(pestanas_de_datos, interfaz_datos.SECCIONES):
         with pestana:
             interfaz_datos.mostrar(nombre)
