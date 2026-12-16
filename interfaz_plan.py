@@ -14,6 +14,7 @@ import interfaz_datos as comun
 from planificador import dias_guardados as cambios
 from planificador import presentacion as vista
 from planificador import rutina
+from planificador.duraciones import id_original
 from planificador.almacen import Almacen, PlanGuardado
 from planificador.ejecucion import Ejecucion
 from planificador.modelos import Dia
@@ -271,7 +272,7 @@ def tareas_del_plan(resultado: dict[str, Any] | None, guardado: PlanGuardado | N
             horario.write(f"{inicio:%H:%M}-{fin:%H:%M}")
             fijada = a.id_tarea in guardado.fijadas
             marca = " 📌" if fijada else ""
-            if a.id_tarea in hechas:
+            if id_original(a.id_tarea) in hechas:
                 nombre.markdown(f"**{nombres[a.id_tarea]}** · hecha")
                 continue
             if a.inicio < desde:

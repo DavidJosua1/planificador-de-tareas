@@ -402,7 +402,7 @@ def principal() -> None:
         else:
             with st.spinner("Planificando..."):
                 calculado = duraciones.resolver(
-                    dia, factores, solver, vista.LIMITE_NODOS_COMPARACION
+                    dia, factores, solver, vista.LIMITE_NODOS_COMPARACION, partir=True
                 )
             estado.resultado = {
                 "clave": clave,

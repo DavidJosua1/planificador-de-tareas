@@ -78,6 +78,7 @@ def _rehacer(
     for i in fijadas:
         if i in fuera and i in por_id:
             raise MovimientoRechazado(i, f"«{por_id[i].nombre}» {fuera[i]}.")
+    hechas = {t.id for t in dia.tareas if duraciones.id_original(t.id) in hechas}
     # Lo hecho se queda donde estaba. Si no tenía hora, ya no se programa, y lo que
     # dependía de ello queda libre.
     clavadas = {
@@ -197,7 +198,7 @@ def volver_a_planificar(
     Si el día es hoy, lo que ya empezó se queda donde estaba.
     """
     hoy = hoy or reloj().date()
-    preparado = duraciones.preparar(dia, factores or {})
+    preparado = duraciones.preparar(dia, factores or {}, partir=True)
     dia = preparado.dia
     ahora = 0 if dia.fecha < hoy else primera_franja_editable(dia)
     ids = {t.id for t in dia.tareas}

@@ -12,6 +12,7 @@ import altair as alt
 
 from planificador import presentacion as vista
 from planificador import rutina
+from planificador.duraciones import id_original
 from planificador.almacen import Almacen
 from planificador.modelos import Dia
 from planificador.tiempo import franja_a_horas_decimales, hora_a_franja
@@ -74,10 +75,10 @@ def leer_dia(fecha: date, almacen: Almacen) -> DiaDeSemana:
         nombres = {t.id: t.nombre for t in visible.tareas}
         presentes = {t.id for t in tareas} | hechas
         for a in plan.asignaciones:
-            if a.id_tarea not in presentes:
+            if id_original(a.id_tarea) not in presentes:
                 continue  # se eliminó del día después de guardar
-            colocadas.add(a.id_tarea)
-            tipo = HECHA if a.id_tarea in hechas else TAREA
+            colocadas.add(id_original(a.id_tarea))
+            tipo = HECHA if id_original(a.id_tarea) in hechas else TAREA
             bloques.append(Bloque(fecha, nombres[a.id_tarea], tipo, a.inicio, a.fin, a.id_tarea))
     for h in registros.values():
         if h.id_tarea not in colocadas and h.inicio is not None:
