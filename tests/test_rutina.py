@@ -8,7 +8,7 @@ import pytest
 from planificador.almacen import Almacen, Clase, Hecha, Plantilla, Recurrente
 from planificador.ejecucion import resolver_dia
 from planificador.modelos import Dia
-from planificador.rutina import armar_dia, sin_hechas
+from planificador.rutina import armar_con_avisos, armar_dia, sin_hechas
 from utilidades import errores_del_plan, inicios_de
 
 LUNES = date(2026, 12, 14)
@@ -160,3 +160,51 @@ def test_el_dia_armado_se_puede_planificar(base: Almacen) -> None:
     plan = resolver_dia(dia).plan
     assert len(plan.asignaciones) == 1
     assert errores_del_plan(inicios_de(plan), dia.tareas, dia.eventos, 32) == []
+
+
+def _con(tareas: list | None = None, eventos: list | None = None) -> dict:
+    return {"tareas": tareas or [], "eventos": eventos or []}
+
+
+def test_lo_agregado_va_despues_de_lo_guardado(base: Almacen) -> None:
+    recurrente(base)
+    base.registrar_cambios(LUNES, _con(), _con([{"id": "x", "nombre": "A mano", "duracion": 1, "prioridad": 3}]))
+    assert [t["nombre"] for t in armar_dia(LUNES, base)["tareas"]] == ["Repaso", "A mano"]
+
+
+def test_dos_agregados_con_el_mismo_id_no_se_pisan(base: Almacen) -> None:
+    tarea_ = {"id": "x", "nombre": "A mano", "duracion": 1, "prioridad": 3}
+    base.registrar_cambios(LUNES, _con(), _con([tarea_]))
+    base.registrar_cambios(LUNES, _con(), _con([tarea_]))
+    ids = [t["id"] for t in armar_dia(LUNES, base)["tareas"]]
+    assert len(set(ids)) == 2
+
+
+def test_lo_quitado_es_solo_de_esa_fecha(base: Almacen) -> None:
+    recurrente(base)
+    base.registrar_cambios(LUNES, armar_dia(LUNES, base), _con())
+    assert armar_dia(LUNES, base)["tareas"] == []
+    assert len(armar_dia(LUNES + timedelta(days=7), base)["tareas"]) == 1
+
+
+def test_una_dependencia_hacia_algo_que_ya_no_esta_se_quita(base: Almacen) -> None:
+    r = recurrente(base)
+    antes = armar_dia(LUNES, base)
+    nueva = {"id": "x", "nombre": "A mano", "duracion": 1, "prioridad": 3,
+             "depende_de": [f"recurrente-{r.id}"]}
+    base.registrar_cambios(LUNES, antes, {**antes, "tareas": [*antes["tareas"], nueva]})
+    base.guardar(r.model_copy(update={"activa": False}))
+    assert armar_dia(LUNES, base)["tareas"][0]["depende_de"] == []
+
+
+@pytest.mark.parametrize(("ventana", "avisa"), [([4, 8], True), ([4, 10], False)])
+def test_avisa_si_una_tarea_a_mano_no_cabe_entre_las_clases(
+    base: Almacen, ventana: list[int], avisa: bool
+) -> None:
+    clase(base)  # 08:00 a 10:00, franjas 4 a 8
+    nueva = {"id": "x", "nombre": "Trámite", "duracion": 2, "prioridad": 3, "ventanas": [ventana]}
+    antes = armar_dia(LUNES, base)
+    base.registrar_cambios(LUNES, antes, {**antes, "tareas": [nueva]})
+    datos, avisos = armar_con_avisos(LUNES, base)
+    assert [t["nombre"] for t in datos["tareas"]] == ["Trámite"]
+    assert any("choca con tus eventos" in a for a in avisos) is avisa

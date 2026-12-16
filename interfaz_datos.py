@@ -22,7 +22,17 @@ MEDIA_HORA = timedelta(minutes=30)
 HORAS_POR_FRANJA = MINUTOS_POR_FRANJA / 60
 NIVELES = ["baja", "media", "alta"]
 
+MI_DIA = "Mi día"
+
 estado = st.session_state
+
+
+def cambiar_dia(nuevos: dict[str, Any]) -> None:
+    """Aplica una edición del usuario al día abierto. En «Mi día», además la guarda."""
+    if estado.origen == MI_DIA:
+        fecha = date.fromisoformat(estado.datos["fecha"])
+        Almacen().registrar_cambios(fecha, estado.datos, nuevos)
+    estado.datos = nuevos
 
 
 def _version() -> int:
@@ -115,7 +125,7 @@ def _al_guardar_plantilla(p: str, actual: Plantilla | None) -> None:
 
 def _al_usar_plantilla(plantilla: Plantilla) -> None:
     def accion() -> None:
-        estado.datos = vista.agregar_tarea(
+        nuevos = vista.agregar_tarea(
             estado.datos,
             plantilla.nombre,
             plantilla.duracion * HORAS_POR_FRANJA,
@@ -123,6 +133,7 @@ def _al_usar_plantilla(plantilla: Plantilla) -> None:
             energia=plantilla.energia,
             categoria=plantilla.categoria,
         )
+        cambiar_dia(nuevos)
         estado.version += 1
 
     _intentar("plantillas", accion)

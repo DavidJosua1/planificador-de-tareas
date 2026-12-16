@@ -155,17 +155,82 @@ def test_mi_dia_se_actualiza_si_no_se_edito() -> None:
     assert nombres(app.run()) == ["Repaso"]
 
 
-def test_mi_dia_no_pisa_lo_agregado_a_mano() -> None:
-    app = abrir_mi_dia(abrir())
+def agregar_a_mano(app: AppTest, nombre: str) -> AppTest:
     p = f"tarea_{app.session_state['version']}"
-    app.text_input(key=f"{p}_nombre").set_value("A mano")
-    app = pulsar(app, "Agregar tarea")
+    app.text_input(key=f"{p}_nombre").set_value(nombre)
+    return pulsar(app, "Agregar tarea")
+
+
+def quitar_del_dia(app: AppTest, nombre: str) -> AppTest:
+    id_ = next(t["id"] for t in app.session_state["datos"]["tareas"] if t["nombre"] == nombre)
+    app.selectbox(key=f"quitar_tarea_{app.session_state['version']}").set_value(id_).run()
+    return pulsar(app, "Quitar tarea")
+
+
+def test_lo_agregado_a_mano_sobrevive_a_cambiar_de_origen() -> None:
+    app = agregar_a_mano(abrir_mi_dia(abrir()), "Comprar libro")
+    app.selectbox(key="origen").set_value("dia_pequeno.json").run()
+    app.selectbox(key="origen").set_value("Mi día").run()
+    assert nombres(app) == ["Comprar libro"]
+
+
+def test_lo_agregado_a_mano_sobrevive_a_reiniciar_la_app() -> None:
+    agregar_a_mano(abrir_mi_dia(abrir()), "Comprar libro")
+    assert nombres(abrir_mi_dia(abrir())) == ["Comprar libro"]
+
+
+def test_lo_agregado_a_mano_es_de_su_fecha() -> None:
+    app = agregar_a_mano(abrir_mi_dia(abrir(), LUNES), "Comprar libro")
+    app.date_input(key=f"fecha_{app.session_state['version']}").set_value(MARTES).run()
+    assert nombres(app) == []
+    app.date_input(key=f"fecha_{app.session_state['version']}").set_value(LUNES).run()
+    assert nombres(app) == ["Comprar libro"]
+
+
+def test_lo_agregado_a_un_ejemplo_no_se_guarda(app: AppTest) -> None:
+    agregar_a_mano(app, "Comprar libro")
+    assert Almacen().agregados(date(2026, 12, 14)) == {"tareas": [], "eventos": []}
+    assert "Comprar libro" not in nombres(abrir_mi_dia(app))
+
+
+def test_quitar_a_mano_lo_agregado_a_mano() -> None:
+    app = agregar_a_mano(abrir_mi_dia(abrir()), "Comprar libro")
+    app = quitar_del_dia(app, "Comprar libro")
+    assert nombres(app) == []
+    assert Almacen().agregados(LUNES)["tareas"] == []
+
+
+def test_volver_a_armar_trae_lo_quitado_y_conserva_lo_agregado() -> None:
     recurrente()
-    app.run()
-    assert nombres(app) == ["A mano"]
-    assert any("cambios hechos a mano" in w.value for w in app.warning)
+    app = agregar_a_mano(abrir_mi_dia(abrir()), "Comprar libro")
+    app = quitar_del_dia(app, "Repaso")
+    assert nombres(app) == ["Comprar libro"]
+    assert nombres(app.run()) == ["Comprar libro"]  # sigue quitada tras otra ejecución
     app = pulsar(app, "Volver a armar")
-    assert nombres(app) == ["Repaso"]
+    assert nombres(app) == ["Repaso", "Comprar libro"]
+    assert not any(b.label == "Volver a armar" for b in app.button)
+
+
+def test_una_plantilla_agregada_a_mi_dia_se_guarda() -> None:
+    guardada = Almacen().guardar(Plantilla(nombre="Leer paper", duracion=2))
+    app = elegir(abrir_mi_dia(abrir()), "plantillas", guardada.id)
+    pulsar(app, "Agregar al día abierto")
+    assert nombres(abrir_mi_dia(abrir())) == ["Leer paper"]
+
+
+def test_avisa_si_un_evento_a_mano_choca_con_una_clase() -> None:
+    app = abrir_mi_dia(abrir())
+    p = f"evento_{app.session_state['version']}"
+    app.text_input(key=f"{p}_nombre").set_value("Dentista")
+    app.time_input(key=f"{p}_inicio").set_value(time(9))
+    app.time_input(key=f"{p}_fin").set_value(time(11))
+    app = pulsar(app, "Agregar evento")
+    Almacen().guardar(Clase(nombre="Cálculo", dia_semana=0, inicio=time(8), fin=time(10),
+                            vigente_desde=date(2026, 8, 1), vigente_hasta=date(2026, 12, 31)))
+    app.run()
+    assert not app.exception
+    assert [e["nombre"] for e in app.session_state["datos"]["eventos"]] == ["Dentista"]
+    assert any("«Cálculo» no aparece este día" in w.value for w in app.warning)
 
 
 def test_mi_dia_se_planifica() -> None:

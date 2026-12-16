@@ -320,7 +320,7 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 1. ✅ Paso 1: `almacen.py`.
 2. ✅ Paso 2: `rutina.py`.
 3. ✅ Paso 3: primera versión de las pestañas y de "Mi día".
-4. **Etapa A — usabilidad**:
+4. **Etapa A — usabilidad** (hechos: A1 migración al esquema 2 y A2 cambios a mano por fecha):
    - "Clases" pasa a ser **Eventos fijos**, con vigencia (desde/hasta) opcional. Un evento puede contar como descanso (almuerzo): como los eventos cuentan como trabajo para el tope, ese llega al día como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers;
    - plantillas y recurrentes se unen en **Tareas guardadas**, con repetición (nunca o días de la semana) y horario (fijo, flexible u opcional). Las opcionales son sugerencias del día que se agregan ajustando la hora. La migración conserva lo ya guardado;
    - los campos de ventana, vigencia y plazo solo aparecen con su casilla marcada; sin selectores de una sola opción;

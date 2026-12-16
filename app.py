@@ -34,7 +34,7 @@ EJEMPLOS = RAIZ / "datos" / "ejemplos"
 ESTILOS = RAIZ / "assets" / "styles.css"  # solo lo que el tema no cubre
 EJEMPLO_INICIAL = "dia_universitario.json"
 DIA_NUEVO = "Día nuevo (vacío)"
-MI_DIA = "Mi día"
+MI_DIA = interfaz_datos.MI_DIA
 MEDIA_HORA = timedelta(minutes=30)
 ROJO = "background-color: rgba(220, 60, 61, 0.20)"
 AMARILLO = "background-color: rgba(251, 179, 21, 0.28)"
@@ -49,13 +49,9 @@ def cargar(origen: str, fecha: date | None = None) -> None:
     """Pone en la sesión el día elegido y descarta lo calculado antes."""
     estado.pop("error_mi_dia", None)
     if origen == MI_DIA:
-        fecha = fecha or date.today()
-        try:
-            estado.datos = rutina.armar_dia(fecha, Almacen())
-        except interfaz_datos.ERRORES as fallo:
-            estado.datos = vista.dia_vacio(fecha)
-            estado.error_mi_dia = vista.mensaje_de_error(fallo)
-        estado.armado = estado.datos  # para saber si después se editó a mano
+        # El contenido lo pone `sincronizar_mi_dia`, en cada ejecución.
+        estado.fecha_mi_dia = fecha or estado.get("fecha_mi_dia", date.today())
+        estado.datos = vista.dia_vacio(estado.fecha_mi_dia)
     elif origen == DIA_NUEVO:
         estado.datos = vista.dia_vacio(date.today())
     else:
@@ -72,43 +68,46 @@ def al_cambiar_de_dia() -> None:
 def al_cambiar_de_fecha(clave: str) -> None:
     if estado[clave] is None:
         return
-    if estado.origen == MI_DIA and estado.datos == estado.armado:
+    if estado.origen == MI_DIA:
         cargar(MI_DIA, estado[clave])
     else:
         estado.datos = {**estado.datos, "fecha": estado[clave].isoformat()}
 
 
-def sincronizar_mi_dia() -> bool:
-    """Trae a «Mi día» lo que cambió en los datos guardados, si no se editó a mano.
+def sincronizar_mi_dia() -> tuple[list[str], bool]:
+    """Arma «Mi día» con lo guardado y con lo cambiado a mano en esa fecha.
 
-    Devuelve True si hay cambios que no se aplicaron para no pisar esas ediciones.
+    Devuelve los avisos de choques y si hay algo quitado que se pueda restaurar.
     """
     if estado.origen != MI_DIA:
-        return False
+        return [], False
+    fecha = date.fromisoformat(estado.datos["fecha"])
     try:
-        nuevo = rutina.armar_dia(date.fromisoformat(estado.datos["fecha"]), Almacen())
+        almacen = Almacen()
+        nuevo, avisos = rutina.armar_con_avisos(fecha, almacen)
+        hay_quitados = any(almacen.quitados(fecha).values())
     except interfaz_datos.ERRORES as fallo:
         estado.error_mi_dia = vista.mensaje_de_error(fallo)
-        return False
+        return [], False
     estado.pop("error_mi_dia", None)
-    if nuevo == estado.armado:
-        return False
-    if estado.datos != estado.armado:
-        return True
-    estado.datos = estado.armado = nuevo
-    estado.version += 1
-    return False
+    if nuevo != estado.datos:
+        estado.datos = nuevo
+        estado.version += 1
+    return avisos, hay_quitados
 
 
 def al_rearmar() -> None:
-    cargar(MI_DIA, date.fromisoformat(estado.datos["fecha"]))
+    try:
+        Almacen().restaurar_quitados(date.fromisoformat(estado.datos["fecha"]))
+    except interfaz_datos.ERRORES as fallo:
+        estado.error_mi_dia = vista.mensaje_de_error(fallo)
 
 
 def modificar(cambio: Callable[[], dict], error: str) -> None:
     """Aplica un cambio al día; si no es válido, guarda el mensaje."""
     try:
-        estado.datos = cambio()
-    except ValueError as fallo:
+        interfaz_datos.cambiar_dia(cambio())
+    except interfaz_datos.ERRORES as fallo:
         estado[error] = str(fallo)
     else:
         estado.pop(error, None)
@@ -150,7 +149,10 @@ def al_agregar_evento(p: str) -> None:
 
 def al_quitar(quitar: Callable[[dict, str], dict], clave: str) -> None:
     if estado[clave] is not None:
-        estado.datos = quitar(estado.datos, estado[clave])
+        try:
+            interfaz_datos.cambiar_dia(quitar(estado.datos, estado[clave]))
+        except interfaz_datos.ERRORES as fallo:
+            estado.error_mi_dia = vista.mensaje_de_error(fallo)
         estado.version += 1
 
 
@@ -430,7 +432,7 @@ def principal() -> None:
         estado.origen = EJEMPLO_INICIAL
         cargar(EJEMPLO_INICIAL)
 
-    pendiente = sincronizar_mi_dia()  # antes de dibujar: puede cambiar el día
+    avisos_mi_dia, hay_quitados = sincronizar_mi_dia()  # antes de dibujar: puede cambiar el día
 
     st.title("Planificador inteligente de tareas")
     lateral = st.sidebar
@@ -448,12 +450,15 @@ def principal() -> None:
     )
     if "error_mi_dia" in estado:
         lateral.error(f"No se pudieron leer tus datos guardados: {estado.error_mi_dia}")
-    if pendiente:
-        lateral.warning(
-            "Este día tiene cambios hechos a mano y no coincide con tus recurrentes y tu "
-            "horario. Volver a armarlo descarta esos cambios."
+    for aviso in avisos_mi_dia:
+        lateral.warning(aviso)
+    if hay_quitados:
+        lateral.button(
+            "Volver a armar",
+            key="rearmar",
+            on_click=al_rearmar,
+            help="Trae de vuelta lo que quitaste de este día. Lo que agregaste a mano se queda.",
         )
-        lateral.button("Volver a armar", key="rearmar", on_click=al_rearmar)
     solver = lateral.selectbox(
         "Solver",
         SOLVERS,
