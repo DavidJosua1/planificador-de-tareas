@@ -5,12 +5,13 @@ con las estimadas originales y los mismos factores, para no contar el sesgo dos
 veces. Sin factores, todo es exactamente `resolver_dia` y `simular_riesgo`.
 """
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
 from planificador import ejecucion as _ejecucion
 from planificador import riesgo as _riesgo
-from planificador import rutina
+from planificador import macro, rutina
 from planificador.almacen import Almacen
 from planificador.aprendizaje import corregir_duraciones, factores_por_categoria
 from planificador.modelos import Dia, Plan, Tarea
@@ -24,6 +25,30 @@ class Preparado:
     dia: Dia
     estimadas: dict[str, int] = field(default_factory=dict)  # id -> duración original
     avisos: list[str] = field(default_factory=list)
+
+
+def id_original(id_: str) -> str:
+    """El id de la tarea del día, aunque se haya planificado partida."""
+    return re.sub(r"~parte\d+$", "", id_)
+
+
+def _partes(original: Tarea, corregida: Tarea, maximo: int) -> list[tuple[Tarea, int]] | None:
+    """La tarea en bloques que caben en el tope, cada uno con su parte de la estimación."""
+    tamanos = macro.partir(corregida.duracion, maximo)
+    n = len(tamanos)
+    if original.duracion < n:
+        return None
+    base, resto = divmod(original.duracion, n)
+    partes = []
+    for k, duracion in enumerate(tamanos):
+        parte = corregida.model_copy(update={
+            "id": f"{original.id}~parte{k + 1}",
+            "nombre": f"{original.nombre} ({k + 1} de {n})",
+            "duracion": duracion,
+            "depende_de": [f"{original.id}~parte{k}"] if k else list(original.depende_de),
+        })
+        partes.append((parte, base + (k < resto)))
+    return partes
 
 
 def factores_del_historial(almacen: Almacen) -> dict[str, float]:
@@ -48,17 +73,19 @@ def _impedimento(original: Tarea, corregida: Tarea, dia: Dia) -> str | None:
     return None
 
 
-def preparar(dia: Dia, factores: Mapping[str, float]) -> Preparado:
+def preparar(dia: Dia, factores: Mapping[str, float], partir: bool = False) -> Preparado:
     """El día con las duraciones corregidas, salvo donde la corrección no cabe.
 
     Las pausas y las tareas de horario fijo no se corrigen. Si la duración
     corregida no se puede programar, la tarea se queda con su estimación y se avisa.
+    Con `partir`, la que solo pasa del tope se divide en bloques que sí caben.
     """
     if not factores:
         return Preparado(dia)
     tareas: list[Tarea] = []
     estimadas: dict[str, int] = {}
     avisos: list[str] = []
+    ultima_parte: dict[str, str] = {}
     for tarea in dia.tareas:
         cruda = tarea.model_dump()
         if (
@@ -70,6 +97,15 @@ def preparar(dia: Dia, factores: Mapping[str, float]) -> Preparado:
             continue
         (corregida,) = corregir_duraciones([tarea], dict(factores))
         impedimento = _impedimento(tarea, corregida, dia)
+        maximo = dia.configuracion.max_franjas_seguidas
+        if partir and maximo is not None and corregida.duracion > maximo:
+            partes = _partes(tarea, corregida, maximo)
+            if partes and not any(_impedimento(tarea, p, dia) for p, _ in partes):
+                for parte, estimada in partes:
+                    tareas.append(parte)
+                    estimadas[parte.id] = estimada
+                ultima_parte[tarea.id] = partes[-1][0].id
+                continue
         if impedimento:
             tareas.append(tarea)
             avisos.append(
@@ -79,6 +115,11 @@ def preparar(dia: Dia, factores: Mapping[str, float]) -> Preparado:
             continue
         tareas.append(corregida)
         estimadas[tarea.id] = tarea.duracion
+    if ultima_parte:
+        tareas = [
+            t.model_copy(update={"depende_de": [ultima_parte.get(d, d) for d in t.depende_de]})
+            for t in tareas
+        ]
     return Preparado(dia.model_copy(update={"tareas": tareas}), estimadas, avisos)
 
 
@@ -113,6 +154,7 @@ def resolver(
     solver: str,
     limite_nodos: int,
     resolver_dia: Callable | None = None,
+    partir: bool = False,
 ) -> Resultado:
     """Resuelve el día y simula su riesgo, con lo aprendido si hay factores.
 
@@ -120,7 +162,7 @@ def resolver(
     el de las estimadas y se avisa: es mejor un plan optimista que ninguno.
     """
     resolver_dia = resolver_dia or _ejecucion.resolver_dia
-    preparado = preparar(dia, factores)
+    preparado = preparar(dia, factores, partir)
     corrida = resolver_dia(preparado.dia, solver, limite_nodos)
     hay_plan = corrida.plan.estado in ("OPTIMAL", "FEASIBLE")
     if not hay_plan and preparado.estimadas:

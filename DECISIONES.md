@@ -61,3 +61,17 @@ Cada entrada dice el contexto, las alternativas, qué se eligió y por qué. Lo 
 - **Contexto:** iCal admite mucho más de lo que el planificador modela.
 - **Elegí:** repeticiones semanales y diarias (con fecha de fin o número de veces) pasan a eventos fijos; lo puntual, a evento de su día. Se redondea a medias horas y se recorta a 06:00-22:00, diciéndolo en la vista previa. Mensuales, cada dos semanas, de todo el día y cambios a una sola fecha no se importan y se listan con su motivo. Lo pasado solo se cuenta. Importar dos veces no duplica, y algo que choca con un evento que ya tienes no entra.
 - **Por qué:** principios 1, 2 y 3.
+
+### D9. Cómo funciona el reparto de la semana
+- **Contexto:** CLAUDE.md fija los dos niveles, pero no de dónde salen las tareas de varios días, qué pasa con hoy, ni qué se toca de lo ya planificado.
+- **Elegí:**
+  - Hay una lista nueva, "tareas para repartir" (esquema 6): duración total, prioridad y, opcionales, fecha límite y dependencias. Todas se pueden partir en bloques de máximo 3 h.
+  - El horizonte es de 28 días y **empieza mañana**: el plan de hoy no se toca. Detalle con horas para 7 días; más allá, solo el día.
+  - Una tarea entra entera o queda fuera con su motivo. Una dependiente empieza en un día posterior al de su predecesora.
+  - Lo ya repartido no se mueve al volver a repartir; solo se reparte lo que falta. Un bloque de un día pasado que no marcaste como hecho vuelve a contar como pendiente.
+  - Si un día ya tiene plan guardado, se rehace con "Volver a planificar" (conserva fijadas y quitadas). Si meter un bloque dejaría fuera algo que antes cabía, ese bloque se va a otro día.
+  - Primero se muestra la propuesta; nada se guarda hasta aprobarla.
+- **Por qué:** principios 1, 2 y 3.
+
+### D10. Partir en bloques reemplaza la opción A
+- **Elegí:** si la duración aprendida pasa de 3 h, la tarea del día se planifica como "Nombre (1 de 2)" y "Nombre (2 de 2)", con la segunda después de la primera. Marcarla como hecha marca ambas. La opción A queda solo para cuando tampoco se puede partir (su ventana o su plazo duro no lo permiten).

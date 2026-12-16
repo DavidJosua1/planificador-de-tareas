@@ -35,7 +35,7 @@ from planificador.tiempo import hora_a_franja
 
 VARIABLE_RUTA = "PLANIFICADOR_BD"
 RUTA_PREDETERMINADA = Path(__file__).resolve().parent.parent / "datos" / "planificador.db"
-VERSION_ESQUEMA = 5
+VERSION_ESQUEMA = 6
 
 # Una base nueva se crea con el esquema 1 y pasa por las mismas migraciones que
 # una antigua: así hay un solo camino hasta el esquema actual.
@@ -196,6 +196,15 @@ _MIGRACION_V5 = (
     "PRAGMA user_version = 5",
 )
 
+# Esquema 6: tareas para repartir entre varios días (fase 8).
+_MIGRACION_V6 = (
+    """CREATE TABLE pendientes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        datos TEXT NOT NULL
+    )""",
+    "PRAGMA user_version = 6",
+)
+
 # Lo que se cambió a mano en una fecha: lo agregado (con sus datos, en el formato
 # de los JSON), lo guardado que se quitó solo de ese día y lo guardado que se
 # editó solo para ese día. Un editado conserva el id del original, al que
@@ -339,6 +348,31 @@ class EventoSemanal(ModeloBase):
         ) and hora_a_franja(otro.inicio) < hora_a_franja(self.fin, redondeo="arriba")
 
 
+class Pendiente(ModeloBase):
+    """Una tarea para repartir entre varios días. Puede durar más que un bloque de 3 h."""
+
+    id: int | None = None
+    nombre: Nombre
+    duracion: Annotated[int, Field(ge=1, le=400)]  # en franjas
+    prioridad: Annotated[int, Field(ge=1, le=PRIORIDAD_MAXIMA)] = 3
+    energia: NivelEnergia = "media"
+    categoria: Nombre = "general"
+    plazo: date | None = None  # último día en que se puede trabajar en ella
+    plazo_duro: bool = False
+    depende_de: list[int] = Field(default_factory=list)
+
+    @field_validator("nombre", "categoria", mode="before")
+    @classmethod
+    def _sin_espacios(cls, valor: Any) -> Any:
+        return valor.strip() if isinstance(valor, str) else valor
+
+    @model_validator(mode="after")
+    def _revisar(self) -> "Pendiente":
+        if self.plazo_duro and self.plazo is None:
+            raise ValueError("para que el plazo sea obligatorio, elige una fecha límite")
+        return self
+
+
 class Hecha(ModeloBase):
     """Tarea terminada un día. `estimada` es la original, sin corregir."""
 
@@ -457,7 +491,7 @@ class Almacen:
                 # Se mira con la escritura tomada: otro hilo pudo migrar. Todas las
                 # migraciones pendientes van en la misma transacción.
                 actual = conexion.execute("PRAGMA user_version").fetchone()[0]
-                migraciones = ((2, _MIGRACION_V2), (3, _MIGRACION_V3), (4, _MIGRACION_V4), (5, _MIGRACION_V5))
+                migraciones = ((2, _MIGRACION_V2), (3, _MIGRACION_V3), (4, _MIGRACION_V4), (5, _MIGRACION_V5), (6, _MIGRACION_V6))
                 for destino, sentencias in migraciones:
                     if actual < destino:
                         for sentencia in sentencias:
@@ -644,6 +678,73 @@ class Almacen:
         """Vuelve a traer lo guardado que se quitó de esa fecha. No toca lo agregado."""
         with self._transaccion() as conexion:
             conexion.execute("DELETE FROM quitados WHERE fecha = ?", (fecha.isoformat(),))
+
+    # --- Tareas para repartir ------------------------------------------------
+
+    def pendientes(self) -> list[Pendiente]:
+        return [
+            Pendiente.model_validate({**json.loads(f["datos"]), "id": f["id"]})
+            for f in self._leer("SELECT id, datos FROM pendientes ORDER BY id")
+        ]
+
+    def guardar_pendiente(self, pendiente: Pendiente) -> Pendiente:
+        """Crea la tarea si no tiene id, o la reemplaza si lo tiene."""
+        grafo = {p.id: p.depende_de for p in self.pendientes() if p.id != pendiente.id}
+        por_ver, vistas = list(pendiente.depende_de), set()
+        while por_ver:
+            i = por_ver.pop()
+            if pendiente.id is not None and i == pendiente.id:
+                raise ValueError("esas dependencias forman un círculo")
+            if i not in vistas:
+                vistas.add(i)
+                por_ver += grafo.get(i, [])
+        datos = pendiente.model_dump_json(exclude={"id"})
+        with self._transaccion() as conexion:
+            if pendiente.id is None:
+                cursor = conexion.execute("INSERT INTO pendientes (datos) VALUES (?)", (datos,))
+                return pendiente.model_copy(update={"id": cursor.lastrowid})
+            conexion.execute("UPDATE pendientes SET datos = ? WHERE id = ?", (datos, pendiente.id))
+        return pendiente
+
+    def borrar_pendiente(self, id: int) -> bool:
+        """Borra la tarea y la quita de las dependencias de las demás."""
+        otras = [p for p in self.pendientes() if id in p.depende_de]
+        with self._transaccion() as conexion:
+            for p in otras:
+                libre = p.model_copy(update={"depende_de": [d for d in p.depende_de if d != id]})
+                conexion.execute(
+                    "UPDATE pendientes SET datos = ? WHERE id = ?",
+                    (libre.model_dump_json(exclude={"id"}), p.id),
+                )
+            return conexion.execute("DELETE FROM pendientes WHERE id = ?", (id,)).rowcount > 0
+
+    def bloques_agregados(self, prefijo: str) -> list[tuple[date, dict[str, Any]]]:
+        """(fecha, tarea) de todo lo agregado a algún día cuyo id empieza por `prefijo`."""
+        return [
+            (date.fromisoformat(f["fecha"]), json.loads(f["datos"]))
+            for f in self._leer(
+                "SELECT fecha, datos FROM agregados WHERE tipo = 'tareas' "
+                "AND substr(id, 1, ?) = ? ORDER BY fecha",
+                (len(prefijo), prefijo),
+            )
+        ]
+
+    def agregar_bloques(self, bloques: dict[date, list[dict[str, Any]]]) -> None:
+        """Agrega esas tareas a sus días, con el id que traen, todas o ninguna."""
+        with self._transaccion() as conexion:
+            for fecha, tareas in bloques.items():
+                for tarea in tareas:
+                    conexion.execute(
+                        "INSERT INTO agregados VALUES (?, 'tareas', ?, ?)",
+                        (fecha.isoformat(), tarea["id"], json.dumps(tarea)),
+                    )
+
+    def borrar_bloques(self, bloques: list[tuple[date, str]]) -> None:
+        with self._transaccion() as conexion:
+            conexion.executemany(
+                "DELETE FROM agregados WHERE fecha = ? AND id = ?",
+                [(fecha.isoformat(), id_) for fecha, id_ in bloques],
+            )
 
     # --- Ajustes locales -----------------------------------------------------
 

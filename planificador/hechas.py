@@ -8,6 +8,7 @@ from datetime import date, timedelta
 
 from planificador import rutina
 from planificador.almacen import Almacen, Hecha
+from planificador.duraciones import id_original
 from planificador.tiempo import MINUTOS_POR_FRANJA, franja_a_hora
 
 
@@ -26,7 +27,8 @@ def marcar(almacen: Almacen, fecha: date, id_tarea: str, minutos: float | None) 
     guardado = almacen.plan_guardado(fecha)
     if guardado is not None:
         inicio = next(
-            (a.inicio for a in guardado.plan.asignaciones if a.id_tarea == id_tarea), None
+            (a.inicio for a in guardado.plan.asignaciones if id_original(a.id_tarea) == id_tarea),
+            None,
         )
         if inicio is not None:
             hora = franja_a_hora(inicio, guardado.dia.configuracion.inicio_dia)
