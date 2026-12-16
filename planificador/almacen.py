@@ -371,6 +371,10 @@ class PlanGuardado(ModeloBase):
     reinicios: int | None = None
     fijadas: dict[str, Franja] = Field(default_factory=dict)
     quitadas: list[str] = Field(default_factory=list)
+    # Con duraciones aprendidas: la estimación original de cada tarea corregida y
+    # los factores por categoría con los que se simuló el riesgo.
+    estimadas: dict[str, int] = Field(default_factory=dict)
+    factores: dict[str, float] = Field(default_factory=dict)
 
     @property
     def fecha(self) -> date:

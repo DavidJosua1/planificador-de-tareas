@@ -75,6 +75,8 @@ def _guardar(resultado: dict[str, Any]) -> None:
                 reinicios=ejecucion.reinicios,
                 fijadas=resultado.get("fijadas", {}),
                 quitadas=resultado.get("quitadas", []),
+                estimadas=resultado.get("estimadas", {}),
+                factores=resultado.get("factores", {}),
             )
         )
     except comun.ERRORES as fallo:
@@ -87,7 +89,7 @@ def _pedir_plan() -> None:
     estado.volver_a_planificar = True
 
 
-def volver_a_planificar(dia: Dia, clave: Any) -> bool:
+def volver_a_planificar(dia: Dia, clave: Any, factores: dict[str, float]) -> bool:
     """Replanifica conservando lo fijado y lo quitado del plan guardado.
 
     Devuelve False si no hay nada que conservar: entonces es un plan normal.
@@ -97,14 +99,16 @@ def volver_a_planificar(dia: Dia, clave: Any) -> bool:
         return False
     try:
         with st.spinner("Planificando..."):
-            nuevo = cambios.volver_a_planificar(guardado, dia, estado.datos)
+            nuevo = cambios.volver_a_planificar(guardado, dia, estado.datos, factores=factores)
     except comun.ERRORES as fallo:
         st.sidebar.error(f"No se pudo volver a planificar: {vista.mensaje_de_error(fallo)}")
         return True
     estado.resultado = {
         "clave": clave,
-        "dia": dia,
+        "dia": nuevo.dia,
         "ejecucion": Ejecucion(nuevo.solver, nuevo.plan, nuevo.segundos),
+        "estimadas": nuevo.estimadas,
+        "factores": nuevo.factores,
         "riesgo": nuevo.riesgo,
         "fijadas": nuevo.fijadas,
         "quitadas": nuevo.quitadas,

@@ -18,7 +18,7 @@ import interfaz_hechas
 import interfaz_plan
 import interfaz_semana
 from planificador import presentacion as vista
-from planificador import rutina
+from planificador import duraciones, rutina
 from planificador.almacen import Almacen
 from planificador.ejecucion import (
     AVISO_REPRODUCIBLE_CORTADO,
@@ -28,10 +28,9 @@ from planificador.ejecucion import (
     SOLVERS_DE_BUSQUEDA,
     Ejecucion,
     puede_variar,
-    resolver_dia,
 )
 from planificador.modelos import Dia, Plan
-from planificador.riesgo import SIMULACIONES_PREDETERMINADAS, simular_riesgo
+from planificador.riesgo import SIMULACIONES_PREDETERMINADAS
 
 RAIZ = Path(__file__).parent
 EJEMPLOS = RAIZ / "datos" / "ejemplos"
@@ -104,6 +103,16 @@ def sincronizar_mi_dia() -> tuple[list[str], bool]:
         estado.datos = nuevo
         estado.version += 1
     return avisos, hay_quitados
+
+
+def factores_aprendidos(activos: bool) -> dict[str, float]:
+    """Los factores del historial. Solo se usan en «Mi día»: los ejemplos no cambian."""
+    if not activos or estado.origen != MI_DIA:
+        return {}
+    try:
+        return duraciones.factores_del_historial(Almacen())
+    except interfaz_datos.ERRORES:
+        return {}  # la barra lateral ya dice que la base no se pudo leer
 
 
 def al_rearmar() -> None:
@@ -346,6 +355,11 @@ def principal() -> None:
         "Modo reproducible", value=True, key="reproducible",
         help="El mismo día da siempre el mismo plan. Tarda algo más.",
     )
+    aprendidas = estado.origen == MI_DIA and lateral.toggle(
+        "Usar duraciones aprendidas", value=True, key="usar_aprendidas",
+        help="Con 3 o más tareas hechas de una categoría, el plan usa lo que sueles tardar.",
+    )
+    factores = factores_aprendidos(aprendidas)
     planificar = lateral.button("Planificar", type="primary", key="planificar")
     # El botón de la pestaña «Plan» lo pide desde su callback.
     volver = estado.pop("volver_a_planificar", False)
@@ -365,11 +379,11 @@ def principal() -> None:
     )
 
     # Un plan calculado con otros datos, otro solver u otro modo ya no vale.
-    clave = (vista.a_json(estado.datos), solver, reproducible)
+    clave = (vista.a_json(estado.datos), solver, reproducible, tuple(sorted(factores.items())))
     if estado.get("resultado", {}).get("clave", clave) != clave:
         del estado.resultado
 
-    if volver and interfaz_plan.volver_a_planificar(dia, clave):
+    if volver and interfaz_plan.volver_a_planificar(dia, clave, factores):
         pass
     elif planificar:
         if not dia.tareas and not dia.eventos:
@@ -381,15 +395,16 @@ def principal() -> None:
             )
         else:
             with st.spinner("Planificando..."):
-                ejecucion = resolver_dia(dia, solver, vista.LIMITE_NODOS_COMPARACION)
-                riesgo = {}
-                if ejecucion.plan.estado in ("OPTIMAL", "FEASIBLE"):
-                    visible, plan = rutina.separar_pausas(dia, ejecucion.plan)
-                    riesgo = simular_riesgo(
-                        plan, visible.tareas, visible.eventos, visible.configuracion
-                    )
+                calculado = duraciones.resolver(
+                    dia, factores, solver, vista.LIMITE_NODOS_COMPARACION
+                )
             estado.resultado = {
-                "clave": clave, "dia": dia, "ejecucion": ejecucion, "riesgo": riesgo
+                "clave": clave,
+                "dia": calculado.dia,
+                "ejecucion": calculado.ejecucion,
+                "riesgo": calculado.riesgo,
+                "estimadas": calculado.estimadas,
+                "factores": calculado.factores,
             }
             lateral.success("Plan listo. Míralo en la pestaña «Plan».")
 

@@ -10,11 +10,10 @@ from datetime import date, datetime
 from time import perf_counter
 from typing import Any
 
-from planificador import rutina
+from planificador import duraciones, rutina
 from planificador.almacen import PlanGuardado
 from planificador.modelos import Dia, Plan, Tarea
 from planificador.replanificacion import MovimientoRechazado, replanificar
-from planificador.riesgo import simular_riesgo
 from planificador.tiempo import franja_actual
 
 MOTIVO_QUITADA = "La quitaste de este plan."
@@ -70,6 +69,8 @@ def _rehacer(
     quitadas: Collection[str],
     ahora: int,
     hechas: Collection[str] = (),
+    estimadas: Mapping[str, int] | None = None,
+    factores: Mapping[str, float] | None = None,
 ) -> PlanGuardado:
     conf = dia.configuracion
     fuera = _fuera_por_quitadas(dia.tareas, quitadas)
@@ -104,12 +105,15 @@ def _rehacer(
         raise ValueError(plan.motivo or "no se encontró un plan")
 
     plan.omitidas |= fuera
-    visible, mostrado = rutina.separar_pausas(dia, plan)
+    estimadas = dict(estimadas or {})
+    factores = dict(factores or {})
     return PlanGuardado(
         datos=datos,
         dia=dia,
         plan=plan,
-        riesgo=simular_riesgo(mostrado, visible.tareas, visible.eventos, conf),
+        riesgo=duraciones.simular(dia, plan, estimadas, factores),
+        estimadas=estimadas,
+        factores=factores,
         solver="cpsat",
         segundos=segundos,
         fijadas=dict(fijadas),
@@ -134,7 +138,8 @@ def mover(
     fijadas = {i: s for i, s in guardado.fijadas.items() if i != id_tarea}
     fijadas[id_tarea] = inicio
     return _rehacer(
-        guardado.dia, guardado.datos, guardado.plan, fijadas, guardado.quitadas, ahora, hechas
+        guardado.dia, guardado.datos, guardado.plan, fijadas, guardado.quitadas, ahora, hechas,
+        guardado.estimadas, guardado.factores,
     )
 
 
@@ -146,7 +151,8 @@ def soltar(
     _exigir_sin_empezar(guardado, id_tarea, ahora)
     fijadas = {i: s for i, s in guardado.fijadas.items() if i != id_tarea}
     return _rehacer(
-        guardado.dia, guardado.datos, guardado.plan, fijadas, guardado.quitadas, ahora, hechas
+        guardado.dia, guardado.datos, guardado.plan, fijadas, guardado.quitadas, ahora, hechas,
+        guardado.estimadas, guardado.factores,
     )
 
 
@@ -160,7 +166,10 @@ def quitar(
     # Lo que dependía de ella sale con ella, así que tampoco puede seguir fijado.
     fuera = _fuera_por_quitadas(guardado.dia.tareas, quitadas)
     fijadas = {i: s for i, s in guardado.fijadas.items() if i not in fuera}
-    return _rehacer(guardado.dia, guardado.datos, guardado.plan, fijadas, quitadas, ahora, hechas)
+    return _rehacer(
+        guardado.dia, guardado.datos, guardado.plan, fijadas, quitadas, ahora, hechas,
+        guardado.estimadas, guardado.factores,
+    )
 
 
 def devolver(
@@ -170,12 +179,17 @@ def devolver(
     ahora = primera_franja_editable(guardado.dia)
     quitadas = [i for i in guardado.quitadas if i != id_tarea]
     return _rehacer(
-        guardado.dia, guardado.datos, guardado.plan, guardado.fijadas, quitadas, ahora, hechas
+        guardado.dia, guardado.datos, guardado.plan, guardado.fijadas, quitadas, ahora, hechas,
+        guardado.estimadas, guardado.factores,
     )
 
 
 def volver_a_planificar(
-    guardado: PlanGuardado, dia: Dia, datos: dict[str, Any], hoy: date | None = None
+    guardado: PlanGuardado,
+    dia: Dia,
+    datos: dict[str, Any],
+    hoy: date | None = None,
+    factores: Mapping[str, float] | None = None,
 ) -> PlanGuardado:
     """El plan del día tal como está ahora, conservando las fijadas y las quitadas.
 
@@ -183,6 +197,8 @@ def volver_a_planificar(
     Si el día es hoy, lo que ya empezó se queda donde estaba.
     """
     hoy = hoy or reloj().date()
+    preparado = duraciones.preparar(dia, factores or {})
+    dia = preparado.dia
     ahora = 0 if dia.fecha < hoy else primera_franja_editable(dia)
     ids = {t.id for t in dia.tareas}
     empezadas = [a for a in guardado.plan.asignaciones if a.id_tarea in ids and a.inicio < ahora]
@@ -192,7 +208,7 @@ def volver_a_planificar(
 
     nombres = {t.id: t.nombre for t in guardado.dia.tareas}
     fijadas: dict[str, int] = {}
-    avisos: list[str] = []
+    avisos: list[str] = list(preparado.avisos)
     for i, s in guardado.fijadas.items():
         if i not in ids:
             avisos.append(f"«{nombres[i]}» estaba fijada, pero ya no está en este día.")
@@ -203,7 +219,10 @@ def volver_a_planificar(
 
     while True:
         try:
-            nuevo = _rehacer(dia, datos, anterior, fijadas, quitadas, ahora)
+            nuevo = _rehacer(
+                dia, datos, anterior, fijadas, quitadas, ahora,
+                estimadas=preparado.estimadas, factores=factores,
+            )
             break
         except MovimientoRechazado as rechazo:
             del fijadas[rechazo.id_tarea]
