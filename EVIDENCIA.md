@@ -190,6 +190,40 @@ Todo en `experimentos/resultados/`.
 | Corrección de duraciones | `diagnostico_correccion.csv`, `diagnostico_correccion_resumen.csv` |
 | Las Vegas con 30 semillas | `las_vegas_30_semillas.csv` |
 
+## Demostración
+
+Los días de `datos/ejemplos` no permiten guardar planes. Para enseñar la app con
+planes, historial y sugerencias hay un caso armado: la semana de un estudiante, en
+una base aparte (`datos/demo.db`) que no toca la tuya.
+
+En PowerShell, desde la carpeta del proyecto:
+
+```powershell
+.venv\Scripts\python -m planificador.demo --reiniciar
+$env:PLANIFICADOR_BD = "datos\demo.db"
+.venv\Scripts\streamlit run app.py
+```
+
+La variable vale solo para esa terminal. Para volver a tu base:
+
+```powershell
+Remove-Item Env:PLANIFICADOR_BD
+```
+
+Las fechas son relativas al día en que se genera, así que **conviene correrlo el
+mismo día de la exposición**. `--reiniciar` también deshace lo que se haya tocado
+en un ensayo; hay que cerrar antes la app. Sirve igual la primera vez.
+
+| Qué enseñar | Dónde |
+|---|---|
+| La semana con clases, almuerzo, planes y tareas hechas | Plan > Semana |
+| Una tarea en riesgo (cerca de 60 % de llegar a su plazo) | Plan > Semana > primer día con «Entregar la práctica de Redes»; si se ejecuta entre lunes y miércoles, es hoy |
+| Una tarea fijada a mano (📌) | El plan del día que tiene «Laboratorio de grafos» |
+| Lo aprendido: «Repasar apuntes» se estima en 1 h y se planifica en 1 h 30 | Cualquier día con plan, o Historial |
+| Repartir 8 h antes de un plazo | Plan > Semana > Tareas para repartir > «Planificar la semana» |
+| Un hábito detectado, con su explicación | Plan > Semana > Sugerencias: «lo hiciste 3 martes seguidos» |
+| Una tarea frecuente opcional | Día > sugerencias: «Leer un artículo» |
+
 ## Demostración de 5 minutos
 
 Antes: activar el entorno, cerrar el navegador y abrir `RESUMEN.md` y las dos

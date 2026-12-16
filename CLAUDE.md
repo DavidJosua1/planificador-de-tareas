@@ -107,6 +107,7 @@ planificador/
 │   ├── habitos.py              # detecta hábitos en el historial
 │   ├── propuesta_semana.py     # la semana propuesta: aprobar, editar o rechazar
 │   ├── preferencias.py         # pesos aprendidos de mover, fijar y quitar
+│   ├── demo.py                 # caso de demostración en una base aparte (datos/demo.db)
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija
 ├── tests/
@@ -432,6 +433,7 @@ python -m experimentos.graficos
 python -m experimentos.diagnostico_correccion   # explica el efecto de la corrección
 python -m experimentos.reparto --rapido         # CP-SAT frente a First Fit Decreasing
 streamlit run app.py
+python -m planificador.demo                     # base de demostración; --reiniciar la regenera
 ```
 
 ## Fuera de alcance (versión 1)

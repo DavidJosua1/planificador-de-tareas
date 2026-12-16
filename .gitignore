@@ -8,6 +8,7 @@ experimentos/resultados/*.avance.jsonl
 
 # Base de datos local del planificador (ruta predeterminada; se cambia con PLANIFICADOR_BD)
 datos/*.db
+datos/demo.db
 datos/*.db-journal
 datos/*.db-wal
 datos/*.db-shm
