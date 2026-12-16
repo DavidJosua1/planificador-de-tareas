@@ -153,11 +153,14 @@ def seccion_plan(umbral: float) -> None:
         for grafico in vista.graficos_del_plan(dia, plan, riesgo, oscuro):
             st.altair_chart(grafico, width="stretch")
 
+    interfaz_plan.tareas_del_plan(resultado, guardado)
+
     with st.container(border=True):
         seccion_riesgo(dia, filas, comprometidas)
 
     with st.container(border=True):
         seccion_omitidas(dia, plan)
+        interfaz_plan.quitadas(resultado, guardado)
 
     for aviso in [*plan.avisos, *([plan.motivo] if plan.motivo else [])]:
         st.warning(aviso)
@@ -336,7 +339,8 @@ def principal() -> None:
     )
     planificar = lateral.button("Planificar", type="primary", key="planificar")
     # El botón de la pestaña «Plan» lo pide desde su callback.
-    planificar = estado.pop("volver_a_planificar", False) or planificar
+    volver = estado.pop("volver_a_planificar", False)
+    planificar = volver or planificar
 
     try:
         dia = vista.con_modo_reproducible(vista.validar(estado.datos), reproducible)
@@ -356,7 +360,9 @@ def principal() -> None:
     if estado.get("resultado", {}).get("clave", clave) != clave:
         del estado.resultado
 
-    if planificar:
+    if volver and interfaz_plan.volver_a_planificar(dia, clave):
+        pass
+    elif planificar:
         if not dia.tareas and not dia.eventos:
             lateral.error("El día está vacío: agrega tareas o eventos fijos.")
         elif solver in SOLVERS_DE_BUSQUEDA and len(dia.tareas) > vista.MAX_TAREAS_CURSO:

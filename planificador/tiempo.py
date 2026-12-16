@@ -45,6 +45,20 @@ def franja_a_fecha_hora(
     return datetime.combine(fecha_base, inicio_dia) + franja * _PASO
 
 
+def franja_actual(
+    momento: datetime,
+    fecha: date,
+    inicio_dia: time = INICIO_DIA_PREDETERMINADO,
+    num_franjas: int = FRANJAS_POR_DIA,
+) -> int:
+    """La primera franja del día `fecha` que no ha empezado todavía en `momento`.
+
+    Da 0 si ese día aún no llega y `num_franjas` si ya terminó.
+    """
+    franja = fecha_hora_a_franja(momento, fecha, inicio_dia, redondeo="arriba")
+    return min(num_franjas, max(0, franja))
+
+
 def hora_a_franja(
     hora: time,
     inicio_dia: time = INICIO_DIA_PREDETERMINADO,

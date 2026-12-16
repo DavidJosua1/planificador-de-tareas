@@ -621,6 +621,7 @@ def filas_de_riesgo(
 def causa_de_omision(motivo: str) -> str:
     """Resume en una palabra o dos el motivo que dio el solver."""
     for fragmento, causa in (
+        ("La quitaste", "La quitaste"),
         ("tope de", "Tope de trabajo seguido"),
         ("antes de su plazo", "Plazo"),
         ("depende", "Dependencia"),
