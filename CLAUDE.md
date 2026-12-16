@@ -307,11 +307,55 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
   - el día se edita con el mismo formato de los JSON, lo valida `Dia` y se puede descargar;
   - el flujo máximo explica un día infactible, no una omitida: las opcionales quedan fuera por tope, plazo duro, dependencia, horario o falta de espacio.
 
+### Regla común de las fases 7 a 9
+La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m planificador <dia.json>` y los experimentos dan lo mismo que antes, sin necesitar base de datos. Los tests existentes siguen pasando sin modificar sus aserciones. Las fases nuevas se construyen alrededor de `Dia` y `resolver_dia`, no dentro de los solvers.
+
+### Fase 7 — Persistencia (pendiente)
+- SQLite con `sqlite3` de la biblioteca estándar, sin dependencias nuevas. La base es local, fuera de git; su ruta es `datos/planificador.db` o la de la variable de entorno `PLANIFICADOR_BD`. Los tests usan una temporal.
+- Se guardan: plantillas de tareas, tareas recurrentes (días de la semana), horario fijo semanal de clases y tareas hechas con su duración real.
+- Armar un día: dada una fecha, las recurrentes y las clases que le tocan producen un día en el mismo formato de los JSON, que valida `Dia`.
+- Las tareas hechas son el historial de `aprendizaje.py`: sus factores llegan a `corregir_duraciones` y a `simular_riesgo`. Se guarda siempre la duración **estimada original**, nunca la corregida, para que el factor no se aplique sobre sí mismo.
+- Si la corrección haría pasar una tarea del tope de 3 h, esa tarea se planifica con su duración estimada y se muestra un aviso; el riesgo sigue usando el factor completo. **Es temporal**: en la fase 8 la tarea se partirá en bloques de máximo 3 h.
+- Interfaz: pestañas para gestionar plantillas, recurrentes, horario e historial, y un botón "Marcar como hecha" que pide la duración real.
+- **Aceptación**:
+  - lo guardado sigue ahí tras reiniciar la app;
+  - armar un lunes incluye las recurrentes y clases del lunes y ninguna de otro día;
+  - marcar la misma tarea dos veces deja un solo registro, y se puede deshacer;
+  - con `min_registros_factor` tareas hechas de una categoría, el siguiente plan y su riesgo usan el factor aprendido; con menos, no cambia nada;
+  - con la base vacía, los días de ejemplo dan el mismo plan y el mismo riesgo que antes de la fase.
+
+### Fase 8 — Semana y mes (pendiente)
+- Planificación en dos niveles:
+  - **macro**: un modelo CP-SAT que asigna tareas (o bloques) a días, con capacidad diaria, plazos, prioridad, dependencias y reparto equilibrado de la carga;
+  - **detalle**: cada día asignado se resuelve con el planificador diario actual.
+- Una tarea partible se divide en bloques de máximo 3 h (`max_franjas_seguidas`), que conservan su orden. Esto incluye la que pasa de 3 h por la corrección de duraciones y reemplaza la solución temporal de la fase 7 (planificarla con la duración estimada).
+- La capacidad diaria es una relajación (no ve ventanas, contigüidad ni descansos). Si el detalle de un día omite algo que el macro le asignó, se reasigna a otro día o se informa con su motivo; nunca se pierde en silencio.
+- **Horizonte deslizante**: plan detallado para los próximos 7 días y, más allá, solo el día asignado.
+- Baseline del curso: **First Fit Decreasing** (bin packing) en `algoritmos_curso/first_fit.py`, implementado a mano y con su complejidad en el docstring. Se compara con el macro de CP-SAT en instancias con semilla fija.
+- **Aceptación**:
+  - ningún día supera su capacidad y ninguna tarea se asigna después de su plazo duro;
+  - una tarea partible de 8 h queda en bloques de 3 h o menos que suman 8 h;
+  - una dependencia nunca se asigna a un día anterior al de su predecesora;
+  - toda tarea del horizonte termina programada, asignada a un día o reportada con motivo;
+  - comparación CP-SAT frente a FFD (tareas colocadas, desequilibrio de carga y tiempo) en CSV.
+
+### Fase 9 — Propuesta automática de la semana (pendiente)
+- Detecta recurrencias por frecuencia en el historial (misma tarea, mismo día de la semana, en suficientes semanas) y aprende preferencias (duración, día, horario) de las ediciones que el usuario hace a las propuestas.
+- Cada tarea propuesta muestra por qué se propone ("la hiciste 5 de los últimos 6 martes").
+- Interfaz: aprobar, editar o rechazar cada tarea. **Nada se programa sin aprobación**: solo las aprobadas o editadas llegan al nivel macro.
+- Son reglas estadísticas transparentes: sin LLM y sin ajustar los pesos del objetivo.
+- **Aceptación**:
+  - un historial sintético con un patrón conocido produce esa propuesta, y uno sin patrón no produce ninguna;
+  - una propuesta pendiente o rechazada no aparece en ningún plan;
+  - tras editar de forma repetida el mismo campo, la siguiente propuesta usa el valor preferido;
+  - la misma base de datos da siempre las mismas propuestas.
+
 ## Comandos
 
 ```bash
 pip install -r requirements.txt
-pytest                        # todos los tests
+pytest                        # todos los tests, salvo los de rendimiento
+pytest -m rendimiento -s      # tests que miden tiempo real
 pytest tests/test_solver_cpsat.py -v
 python -m planificador datos/ejemplos/dia_universitario.json   # --solver para elegir otro, --reproducible
 python -m experimentos.comparacion   # --rapido para una prueba corta
@@ -324,4 +368,4 @@ streamlit run app.py
 
 ## Fuera de alcance (versión 1)
 
-Planificación semanal, varios usuarios, ubicaciones y traslados, agrupación por contexto, entrada en lenguaje natural con LLM, aprendizaje automático de pesos, integración con Google Calendar y app móvil.
+Varios usuarios, ubicaciones y traslados, agrupación por contexto, entrada en lenguaje natural con LLM, aprendizaje automático de pesos, integración con Google Calendar y app móvil. La planificación semanal y mensual entra con la fase 8.
