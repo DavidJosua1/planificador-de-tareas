@@ -93,7 +93,8 @@ planificador/
 │   ├── aprendizaje.py          # corrección de duraciones por categoría
 │   ├── almacen.py              # persistencia en SQLite: tareas frecuentes, eventos fijos, hechas y cambios por fecha
 │   ├── rutina.py               # arma el día de una fecha con lo guardado y lo cambiado a mano; calcula las sugerencias
-│   ├── replanificacion.py      # replanificación estable con AddHint
+│   ├── replanificacion.py      # replanificación estable con AddHint y tareas fijadas a mano
+│   ├── dias_guardados.py       # mover, quitar, soltar y devolver tareas de un plan guardado
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija
 ├── tests/
@@ -111,6 +112,7 @@ planificador/
 ├── assets/styles.css           # estilos de la interfaz que el tema no cubre
 ├── app.py                      # interfaz Streamlit: solo widgets y estado
 ├── interfaz_dia.py             # pestaña Día: filas, diálogos y alcance (solo hoy o todos los días)
+├── interfaz_plan.py            # pestaña Plan: guardar, reabrir y editar el plan de una fecha
 └── interfaz_datos.py           # pestañas de tareas frecuentes, eventos fijos e historial
 ```
 
@@ -321,7 +323,7 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 1. ✅ Paso 1: `almacen.py`.
 2. ✅ Paso 2: `rutina.py`.
 3. ✅ Paso 3: primera versión de las pestañas y de "Mi día".
-4. ✅ **Etapa A — usabilidad** (completa, A1 a A6; **lo siguiente es B1**):
+4. ✅ **Etapa A — usabilidad** (completa, A1 a A6):
    - ✅ **A1**: esquema nuevo de la base, con migraciones que conservan lo guardado y dejan antes una copia (`.bak`).
    - ✅ **A2**: **lo agregado a mano nunca se borra** al rearmar el día, cambiar de fecha o de origen ni reiniciar la app: se guarda por fecha. En un choque con lo guardado, ese día gana lo agregado a mano, y se avisa. Solo se guarda lo de "Mi día".
    - ✅ **A3**: **Eventos fijos**, en uno o varios días de la semana, con vigencia (desde/hasta) opcional y un `Tipo` obligatorio: *Ocupado* (clase, trabajo, cita) o *Pausa* (almuerzo, descanso). Como los eventos cuentan como trabajo para el tope, uno de pausa llega al solver como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers; en el riesgo y en el gráfico se trata como evento fijo, sin simularle la duración.
@@ -348,9 +350,13 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
      - **tests**: al reemplazar las tablas de la pestaña Día por filas, en 10 aserciones existentes (8 que leían las tablas y 2 que leían todos los menús «⋯» de la página) **solo cambió de dónde leen los tests, no los valores esperados**. Los helpers que llenan formularios se adaptaron para abrir el diálogo.
    - ✅ **A6**: las tareas frecuentes **opcionales** aparecen como sugerencias del día (las que no tienen días, todos los días), ordenadas por prioridad, **5 como máximo** y un "Ver todas" si hay más. Al agregar una se ajusta la duración y se elige entre "Que el planificador elija la hora" y "Elegir yo la hora"; la hora elegida se rechaza si choca o rompe el tope. Lo agregado lleva el id `sugerida-<id>`. Las demás tareas frecuentes se agregan con "Agregar tarea → Partir de una tarea frecuente". El botón temporal "Agregar al día" ya no existe.
 5. **Etapa B — días guardados y calendario**:
-   - **B1 — días guardados**:
-     - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver;
-     - editar un plan ya resuelto: mover una tarea a otra hora o quitarla. La tarea movida queda **fijada (📌)**, el resto del día se replanifica alrededor con `replanificacion.py` y el resultado se guarda.
+   - ✅ **B1 — días guardados** (**lo siguiente es B2**):
+     - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver ni simular;
+     - editar un plan ya resuelto: mover una tarea a otra hora o quitarla. La tarea movida queda **fijada (📌)**, el resto del día se replanifica alrededor con `replanificacion.py` y el resultado se guarda. Si el cambio dejaría otra tarea fuera, se pide confirmación antes;
+     - una fijada manda sobre su ventana (se avisa), pero no sobre eventos, pausas, otras fijadas, tope, plazo duro ni dependencias. Entra a CP-SAT como obligatoria con un solo inicio; **no es lo mismo que una tarea ya empezada** (`fijas`);
+     - «Quitar del plan» no borra la tarea del día y se puede devolver;
+     - si el día es hoy, lo que ya empezó no se toca; el plan de un día pasado no se edita;
+     - si el día cambió después de guardar, el plan se ve con un aviso y **no se puede editar** hasta pulsar «Volver a planificar», que conserva fijadas y quitadas (una fijada que ya no cabe se suelta, con aviso). «Planificar» de la barra lateral sigue siendo desde cero.
    - **B2 — vista semanal** con eventos fijos, tareas frecuentes y planes. Se hace con **Altair** (decidido por el usuario), sin dependencias nuevas.
 6. **Paso 4**: "Marcar como hecha". Se debe poder usar desde la vista del día y desde la vista semanal de B2.
 7. **Paso 5**: conexión con `aprendizaje.py`.

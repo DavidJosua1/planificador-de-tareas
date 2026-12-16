@@ -334,3 +334,35 @@ def test_planificar_de_la_barra_lateral_sigue_siendo_desde_cero() -> None:
     mover_a(planificado_y_guardado(), 24)
     app = pulsar(pulsar(mi_dia(), "planificar"), "guardar_plan")
     assert Almacen().plan_guardado(LUNES).fijadas == {}
+
+
+# --- De punta a punta --------------------------------------------------------
+
+
+def test_planificar_guardar_mover_reiniciar_y_reabrir(monkeypatch: pytest.MonkeyPatch) -> None:
+    almacen = Almacen()
+    informe = {
+        "id": "informe", "nombre": "Informe", "duracion": 3, "prioridad": 4,
+        "plazo": "2026-12-14T20:00", "ventanas": [[4, 28]],
+    }
+    almacen.registrar_cambios(LUNES, {}, {"tareas": [informe]})
+
+    app = mover_a(planificado_y_guardado(), 24)
+    antes = Almacen().plan_guardado(LUNES)
+    assert antes.fijadas == {TAREA: 24}
+    assert len(antes.plan.asignaciones) == 2
+
+    def prohibido(*_: object, **__: object) -> None:
+        raise AssertionError("reabrir un plan guardado no debe calcular nada")
+
+    monkeypatch.setattr(ejecucion, "resolver_dia", prohibido)
+    monkeypatch.setattr(riesgo, "simular_riesgo", prohibido)
+    monkeypatch.setattr(dias_guardados, "replanificar", prohibido)
+    app = mi_dia()  # una app nueva: solo queda lo que está en la base
+    assert not app.exception
+    assert "resultado" not in app.session_state
+    assert Almacen().plan_guardado(LUNES) == antes
+    assert "cambió después" not in avisos(app)
+    assert app.metric[0].value == "2 de 2"
+    assert any("Repaso" in m.value and "📌" in m.value for m in app.markdown)
+    assert menus(app)[TAREA] == ["Mover", "Quitar del plan", "Soltar"]
