@@ -1,4 +1,4 @@
-"""Persistencia local en SQLite: tareas frecuentes, eventos fijos y tareas hechas.
+"""Persistencia local en SQLite: tareas frecuentes, eventos fijos, planes y tareas hechas.
 
 Aquí solo se guarda y se lee. Armar un día con estos datos le toca a otro módulo,
 y los solvers no saben que existe la base.
@@ -24,15 +24,18 @@ from planificador.aprendizaje import RegistroDuracion
 from planificador.modelos import (
     PRIORIDAD_MAXIMA,
     Configuracion,
+    Dia,
+    Franja,
     Identificador,
     ModeloBase,
     NivelEnergia,
+    Plan,
 )
 from planificador.tiempo import hora_a_franja
 
 VARIABLE_RUTA = "PLANIFICADOR_BD"
 RUTA_PREDETERMINADA = Path(__file__).resolve().parent.parent / "datos" / "planificador.db"
-VERSION_ESQUEMA = 3
+VERSION_ESQUEMA = 4
 
 # Una base nueva se crea con el esquema 1 y pasa por las mismas migraciones que
 # una antigua: así hay un solo camino hasta el esquema actual.
@@ -171,6 +174,15 @@ _MIGRACION_V3 = (
       AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'clases')""",
     "DROP TABLE clases_v2",
     "PRAGMA user_version = 3",
+)
+
+# Esquema 4: el plan guardado de cada fecha, entero en un documento.
+_MIGRACION_V4 = (
+    """CREATE TABLE planes (
+        fecha     TEXT PRIMARY KEY,
+        contenido TEXT NOT NULL
+    )""",
+    "PRAGMA user_version = 4",
 )
 
 # Lo que se cambió a mano en una fecha: lo agregado (con sus datos, en el formato
@@ -328,6 +340,44 @@ class Hecha(ModeloBase):
     origen: str = "manual"
 
 
+class PlanGuardado(ModeloBase):
+    """El plan de una fecha, con lo necesario para mostrarlo sin volver a calcularlo.
+
+    `dia` es el día tal como se resolvió, con su configuración. `datos` es ese día
+    en el formato de los JSON, para saber después si cambió. `fijadas` son las
+    tareas movidas a mano (id -> franja de inicio) y `quitadas`, las sacadas de
+    este plan sin borrarlas del día.
+    """
+
+    datos: dict[str, Any]
+    dia: Dia
+    plan: Plan
+    riesgo: dict[str, float]
+    solver: str
+    segundos: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    nodos: int | None = None
+    reinicios: int | None = None
+    fijadas: dict[str, Franja] = Field(default_factory=dict)
+    quitadas: list[str] = Field(default_factory=list)
+
+    @property
+    def fecha(self) -> date:
+        return self.dia.fecha
+
+    @model_validator(mode="after")
+    def _revisar(self) -> "PlanGuardado":
+        if self.plan.estado not in ("OPTIMAL", "FEASIBLE"):
+            raise ValueError("solo se guarda un día que tiene plan")
+        ids = {t.id for t in self.dia.tareas}
+        ajenas = (self.fijadas.keys() | set(self.quitadas)) - ids
+        if ajenas:
+            raise ValueError(f"tareas que no son de este día: {', '.join(sorted(ajenas))}")
+        ambas = self.fijadas.keys() & set(self.quitadas)
+        if ambas:
+            raise ValueError(f"tareas fijadas y quitadas a la vez: {', '.join(sorted(ambas))}")
+        return self
+
+
 def _ocurre_alguna_vez(dias: frozenset[int], desde: date | None, hasta: date | None) -> bool:
     """Si alguno de esos días de la semana cae entre las dos fechas (None: sin límite)."""
     if desde is None or hasta is None:
@@ -391,7 +441,7 @@ class Almacen:
                 # Se mira con la escritura tomada: otro hilo pudo migrar. Todas las
                 # migraciones pendientes van en la misma transacción.
                 actual = conexion.execute("PRAGMA user_version").fetchone()[0]
-                migraciones = ((2, _MIGRACION_V2), (3, _MIGRACION_V3))
+                migraciones = ((2, _MIGRACION_V2), (3, _MIGRACION_V3), (4, _MIGRACION_V4))
                 for destino, sentencias in migraciones:
                     if actual < destino:
                         for sentencia in sentencias:
@@ -578,6 +628,30 @@ class Almacen:
         """Vuelve a traer lo guardado que se quitó de esa fecha. No toca lo agregado."""
         with self._transaccion() as conexion:
             conexion.execute("DELETE FROM quitados WHERE fecha = ?", (fecha.isoformat(),))
+
+    # --- Planes guardados ----------------------------------------------------
+
+    def guardar_plan(self, guardado: PlanGuardado) -> None:
+        """Guarda el plan de su fecha. Si esa fecha ya tenía uno, lo reemplaza."""
+        # Se valida otra vez: `model_copy(update=...)` no valida.
+        guardado = PlanGuardado.model_validate(guardado.model_dump())
+        with self._transaccion() as conexion:
+            conexion.execute(
+                "INSERT INTO planes VALUES (?, ?) "
+                "ON CONFLICT (fecha) DO UPDATE SET contenido = excluded.contenido",
+                (guardado.fecha.isoformat(), guardado.model_dump_json()),
+            )
+
+    def plan_guardado(self, fecha: date) -> PlanGuardado | None:
+        """El plan guardado de esa fecha, o None si no hay."""
+        filas = self._leer("SELECT contenido FROM planes WHERE fecha = ?", (fecha.isoformat(),))
+        return PlanGuardado.model_validate_json(filas[0]["contenido"]) if filas else None
+
+    def borrar_plan(self, fecha: date) -> bool:
+        """Borra el plan de esa fecha. Devuelve False si no había ninguno."""
+        with self._transaccion() as conexion:
+            cursor = conexion.execute("DELETE FROM planes WHERE fecha = ?", (fecha.isoformat(),))
+            return cursor.rowcount > 0
 
     # --- Tareas hechas -------------------------------------------------------
 
