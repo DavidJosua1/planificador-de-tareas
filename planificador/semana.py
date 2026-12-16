@@ -14,7 +14,7 @@ from planificador import presentacion as vista
 from planificador import rutina
 from planificador.almacen import Almacen
 from planificador.modelos import Dia
-from planificador.tiempo import franja_a_horas_decimales
+from planificador.tiempo import franja_a_horas_decimales, hora_a_franja
 
 ABREVIATURAS = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
 OCUPADO = "Ocupado"
@@ -65,10 +65,11 @@ def leer_dia(fecha: date, almacen: Almacen) -> DiaDeSemana:
         else:
             tareas.append(t)
 
+    registros = {h.id_tarea: h for h in almacen.hechas(fecha)}
+    hechas = set(registros)
     guardado = almacen.plan_guardado(fecha)
     colocadas: set[str] = set()
     if guardado is not None:
-        hechas = {h.id_tarea for h in almacen.hechas(fecha)}
         visible, plan = rutina.separar_pausas(guardado.dia, guardado.plan)
         nombres = {t.id: t.nombre for t in visible.tareas}
         presentes = {t.id for t in tareas} | hechas
@@ -78,6 +79,10 @@ def leer_dia(fecha: date, almacen: Almacen) -> DiaDeSemana:
             colocadas.add(a.id_tarea)
             tipo = HECHA if a.id_tarea in hechas else TAREA
             bloques.append(Bloque(fecha, nombres[a.id_tarea], tipo, a.inicio, a.fin, a.id_tarea))
+    for h in registros.values():
+        if h.id_tarea not in colocadas and h.inicio is not None:
+            inicio = hora_a_franja(h.inicio)
+            bloques.append(Bloque(fecha, h.nombre, HECHA, inicio, inicio + h.estimada, h.id_tarea))
     return DiaDeSemana(
         fecha,
         sorted(bloques, key=lambda b: (b.inicio, b.nombre)),

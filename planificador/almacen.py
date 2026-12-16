@@ -35,7 +35,7 @@ from planificador.tiempo import hora_a_franja
 
 VARIABLE_RUTA = "PLANIFICADOR_BD"
 RUTA_PREDETERMINADA = Path(__file__).resolve().parent.parent / "datos" / "planificador.db"
-VERSION_ESQUEMA = 4
+VERSION_ESQUEMA = 5
 
 # Una base nueva se crea con el esquema 1 y pasa por las mismas migraciones que
 # una antigua: así hay un solo camino hasta el esquema actual.
@@ -183,6 +183,17 @@ _MIGRACION_V4 = (
         contenido TEXT NOT NULL
     )""",
     "PRAGMA user_version = 4",
+)
+
+# Esquema 5: la hora a la que estaba planificada una tarea hecha (para detectar
+# hábitos) y los ajustes locales de la app.
+_MIGRACION_V5 = (
+    "ALTER TABLE hechas ADD COLUMN inicio TEXT",
+    """CREATE TABLE ajustes (
+        clave TEXT PRIMARY KEY,
+        valor TEXT NOT NULL
+    )""",
+    "PRAGMA user_version = 5",
 )
 
 # Lo que se cambió a mano en una fecha: lo agregado (con sus datos, en el formato
@@ -338,6 +349,7 @@ class Hecha(ModeloBase):
     estimada: Annotated[int, Field(ge=1)]
     real: Annotated[float, Field(gt=0, allow_inf_nan=False)]  # en franjas, admite fracciones
     origen: str = "manual"
+    inicio: time | None = None  # a qué hora estaba planificada, si lo estaba
 
 
 class PlanGuardado(ModeloBase):
@@ -441,7 +453,7 @@ class Almacen:
                 # Se mira con la escritura tomada: otro hilo pudo migrar. Todas las
                 # migraciones pendientes van en la misma transacción.
                 actual = conexion.execute("PRAGMA user_version").fetchone()[0]
-                migraciones = ((2, _MIGRACION_V2), (3, _MIGRACION_V3), (4, _MIGRACION_V4))
+                migraciones = ((2, _MIGRACION_V2), (3, _MIGRACION_V3), (4, _MIGRACION_V4), (5, _MIGRACION_V5))
                 for destino, sentencias in migraciones:
                     if actual < destino:
                         for sentencia in sentencias:
@@ -629,6 +641,25 @@ class Almacen:
         with self._transaccion() as conexion:
             conexion.execute("DELETE FROM quitados WHERE fecha = ?", (fecha.isoformat(),))
 
+    # --- Ajustes locales -----------------------------------------------------
+
+    def ajuste(self, clave: str) -> str | None:
+        """El valor guardado con esa clave, o None."""
+        filas = self._leer("SELECT valor FROM ajustes WHERE clave = ?", (clave,))
+        return filas[0]["valor"] if filas else None
+
+    def guardar_ajuste(self, clave: str, valor: str | None) -> None:
+        """Guarda el valor; con None, lo borra."""
+        with self._transaccion() as conexion:
+            if valor is None:
+                conexion.execute("DELETE FROM ajustes WHERE clave = ?", (clave,))
+            else:
+                conexion.execute(
+                    "INSERT INTO ajustes VALUES (?, ?) "
+                    "ON CONFLICT (clave) DO UPDATE SET valor = excluded.valor",
+                    (clave, valor),
+                )
+
     # --- Planes guardados ----------------------------------------------------
 
     def guardar_plan(self, guardado: PlanGuardado) -> None:
@@ -662,8 +693,9 @@ class Almacen:
         """
         with self._transaccion() as conexion:
             conexion.execute(
-                "INSERT INTO hechas (fecha, id_tarea, nombre, categoria, estimada, real, origen) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO hechas "
+                "(fecha, id_tarea, nombre, categoria, estimada, real, origen, inicio) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (fecha, id_tarea) DO UPDATE SET real = excluded.real",
                 tuple(_a_columna(v) for _, v in hecha),
             )

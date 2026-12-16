@@ -40,9 +40,16 @@ def leer() -> PlanGuardado | None:
         return None
 
 
+def _hechas(fecha: date) -> set[str]:
+    try:
+        return {h.id_tarea for h in Almacen().hechas(fecha)}
+    except comun.ERRORES:
+        return set()
+
+
 def desactualizado(guardado: PlanGuardado) -> bool:
-    """Si el día cambió desde que se guardó el plan."""
-    return guardado.datos != estado.datos
+    """Si el día cambió desde que se guardó el plan. Marcar algo como hecho no cuenta."""
+    return cambios.desactualizado(guardado, estado.datos, _hechas(guardado.fecha))
 
 
 def como_resultado(guardado: PlanGuardado) -> tuple[Dia, Ejecucion, dict[str, float]]:
@@ -197,6 +204,7 @@ def _contenido(guardado: PlanGuardado, accion: str, id_: str, n: int) -> None:
     tarea = next(t for t in dia.tareas if t.id == id_)
     p = f"plan_dialogo_{n}"
     nombre = f"«{tarea.nombre}»"
+    hechas = _hechas(dia.fecha)
     if accion == MOVER:
         actual = next(a.inicio for a in guardado.plan.asignaciones if a.id_tarea == id_)
         desde = cambios.primera_franja_editable(dia)
@@ -211,16 +219,16 @@ def _contenido(guardado: PlanGuardado, accion: str, id_: str, n: int) -> None:
         if aviso_fuera_de_ventana(tarea, inicio, conf):
             st.warning(f"A esa hora, {nombre} queda fuera de su horario permitido. Se puede mover igual.")
         st.caption("La tarea queda fijada 📌 y el resto del día se acomoda alrededor.")
-        _botones(p, guardado, MOVER, lambda: cambios.mover(guardado, id_, inicio), (n, inicio))
+        _botones(p, guardado, MOVER, lambda: cambios.mover(guardado, id_, inicio, hechas), (n, inicio))
     elif accion == QUITAR:
         st.write(f"{nombre} sale de este plan. Sigue en tu día y la puedes devolver cuando quieras.")
-        _botones(p, guardado, "Quitar", lambda: cambios.quitar(guardado, id_), (n,))
+        _botones(p, guardado, "Quitar", lambda: cambios.quitar(guardado, id_, hechas), (n,))
     elif accion == SOLTAR:
         st.write(f"{nombre} deja de estar fijada: el planificador podrá cambiarle la hora.")
-        _botones(p, guardado, SOLTAR, lambda: cambios.soltar(guardado, id_), (n,))
+        _botones(p, guardado, SOLTAR, lambda: cambios.soltar(guardado, id_, hechas), (n,))
     else:
         st.write(f"{nombre} vuelve a estar entre las tareas que se pueden programar.")
-        _botones(p, guardado, "Devolver", lambda: cambios.devolver(guardado, id_), (n,))
+        _botones(p, guardado, "Devolver", lambda: cambios.devolver(guardado, id_, hechas), (n,))
 
 
 def _mostrar_dialogo(guardado: PlanGuardado) -> None:
@@ -252,12 +260,16 @@ def tareas_del_plan(resultado: dict[str, Any] | None, guardado: PlanGuardado | N
         conf = guardado.dia.configuracion
         desde = cambios.primera_franja_editable(guardado.dia)
         nombres = {t.id: t.nombre for t in visible.tareas}
+        hechas = _hechas(guardado.fecha)
         for a in plan.asignaciones:
             horario, nombre, menu = st.columns([2, 9, 1], vertical_alignment="center")
             inicio, fin = (franja_a_hora(f, conf.inicio_dia) for f in (a.inicio, a.fin))
             horario.write(f"{inicio:%H:%M}-{fin:%H:%M}")
             fijada = a.id_tarea in guardado.fijadas
             marca = " 📌" if fijada else ""
+            if a.id_tarea in hechas:
+                nombre.markdown(f"**{nombres[a.id_tarea]}** · hecha")
+                continue
             if a.inicio < desde:
                 nombre.markdown(f"**{nombres[a.id_tarea]}**{marca} · ya empezó")
                 continue

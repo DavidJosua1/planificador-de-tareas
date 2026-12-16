@@ -14,6 +14,7 @@ import streamlit as st
 
 import interfaz_datos
 import interfaz_dia
+import interfaz_hechas
 import interfaz_plan
 import interfaz_semana
 from planificador import presentacion as vista
@@ -405,11 +406,12 @@ def principal() -> None:
             "Vista", ["Día", "Semana"], key="vista_plan", label_visibility="collapsed"
         )
         if vista_plan == "Semana":
-            interfaz_semana.mostrar(abrir_en_plan)
+            interfaz_semana.mostrar(abrir_en_plan, interfaz_hechas.boton_de_semana)
         else:
             seccion_plan(umbral)
     with pestana_algoritmos:
         seccion_algoritmos(dia)
+    interfaz_hechas.mostrar_dialogo()
     for pestana, nombre in zip(pestanas_de_datos, interfaz_datos.SECCIONES):
         with pestana:
             interfaz_datos.mostrar(nombre)

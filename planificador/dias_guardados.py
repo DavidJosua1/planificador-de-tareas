@@ -18,6 +18,14 @@ from planificador.riesgo import simular_riesgo
 from planificador.tiempo import franja_actual
 
 MOTIVO_QUITADA = "La quitaste de este plan."
+MOTIVO_HECHA = "Ya la hiciste."
+
+
+def desactualizado(
+    guardado: PlanGuardado, datos: dict[str, Any], hechas: Collection[str] = ()
+) -> bool:
+    """Si el día cambió desde que se guardó el plan. Marcar algo como hecho no cuenta."""
+    return rutina.sin_hechas(guardado.datos, hechas) != rutina.sin_hechas(datos, hechas)
 
 
 def reloj() -> datetime:
@@ -61,6 +69,7 @@ def _rehacer(
     fijadas: Mapping[str, int],
     quitadas: Collection[str],
     ahora: int,
+    hechas: Collection[str] = (),
 ) -> PlanGuardado:
     conf = dia.configuracion
     fuera = _fuera_por_quitadas(dia.tareas, quitadas)
@@ -68,10 +77,28 @@ def _rehacer(
     for i in fijadas:
         if i in fuera and i in por_id:
             raise MovimientoRechazado(i, f"«{por_id[i].nombre}» {fuera[i]}.")
-    tareas = [_para_replanificar(t, fijadas) for t in dia.tareas if t.id not in fuera]
+    # Lo hecho se queda donde estaba. Si no tenía hora, ya no se programa, y lo que
+    # dependía de ello queda libre.
+    clavadas = {
+        a.id_tarea: a.inicio for a in anterior.asignaciones if a.id_tarea in hechas
+    }
+    sin_hora = {i for i in hechas if i not in clavadas}
+    impuestas = {
+        **{i: s for i, s in clavadas.items() if s >= ahora},
+        **{i: s for i, s in fijadas.items() if i not in hechas},
+    }
+    tareas = [
+        _para_replanificar(
+            t.model_copy(update={"depende_de": [d for d in t.depende_de if d not in sin_hora]}),
+            impuestas,
+        )
+        for t in dia.tareas
+        if t.id not in fuera and t.id not in sin_hora
+    ]
+    fuera |= {i: MOTIVO_HECHA for i in sin_hora if i in por_id}
 
     comienzo = perf_counter()
-    plan = replanificar(anterior, tareas, dia.eventos, ahora, conf, fijadas=fijadas)
+    plan = replanificar(anterior, tareas, dia.eventos, ahora, conf, fijadas=impuestas)
     segundos = perf_counter() - comienzo
     if plan.estado not in ("OPTIMAL", "FEASIBLE"):
         raise ValueError(plan.motivo or "no se encontró un plan")
@@ -97,25 +124,35 @@ def _exigir_sin_empezar(guardado: PlanGuardado, id_tarea: str, ahora: int) -> No
             raise MovimientoRechazado(id_tarea, f"«{nombre}» ya empezó: no se puede cambiar.")
 
 
-def mover(guardado: PlanGuardado, id_tarea: str, inicio: int) -> PlanGuardado:
+def mover(
+    guardado: PlanGuardado, id_tarea: str, inicio: int, hechas: Collection[str] = ()
+) -> PlanGuardado:
     """El plan con la tarea fijada en `inicio` y el resto acomodado alrededor."""
     ahora = primera_franja_editable(guardado.dia)
     _exigir_sin_empezar(guardado, id_tarea, ahora)
     # Va al final: si no puede convivir con otra fijada, se culpa a este movimiento.
     fijadas = {i: s for i, s in guardado.fijadas.items() if i != id_tarea}
     fijadas[id_tarea] = inicio
-    return _rehacer(guardado.dia, guardado.datos, guardado.plan, fijadas, guardado.quitadas, ahora)
+    return _rehacer(
+        guardado.dia, guardado.datos, guardado.plan, fijadas, guardado.quitadas, ahora, hechas
+    )
 
 
-def soltar(guardado: PlanGuardado, id_tarea: str) -> PlanGuardado:
+def soltar(
+    guardado: PlanGuardado, id_tarea: str, hechas: Collection[str] = ()
+) -> PlanGuardado:
     """El plan con la tarea otra vez en manos del planificador."""
     ahora = primera_franja_editable(guardado.dia)
     _exigir_sin_empezar(guardado, id_tarea, ahora)
     fijadas = {i: s for i, s in guardado.fijadas.items() if i != id_tarea}
-    return _rehacer(guardado.dia, guardado.datos, guardado.plan, fijadas, guardado.quitadas, ahora)
+    return _rehacer(
+        guardado.dia, guardado.datos, guardado.plan, fijadas, guardado.quitadas, ahora, hechas
+    )
 
 
-def quitar(guardado: PlanGuardado, id_tarea: str) -> PlanGuardado:
+def quitar(
+    guardado: PlanGuardado, id_tarea: str, hechas: Collection[str] = ()
+) -> PlanGuardado:
     """El plan sin la tarea. La tarea sigue en el día y se puede devolver."""
     ahora = primera_franja_editable(guardado.dia)
     _exigir_sin_empezar(guardado, id_tarea, ahora)
@@ -123,15 +160,17 @@ def quitar(guardado: PlanGuardado, id_tarea: str) -> PlanGuardado:
     # Lo que dependía de ella sale con ella, así que tampoco puede seguir fijado.
     fuera = _fuera_por_quitadas(guardado.dia.tareas, quitadas)
     fijadas = {i: s for i, s in guardado.fijadas.items() if i not in fuera}
-    return _rehacer(guardado.dia, guardado.datos, guardado.plan, fijadas, quitadas, ahora)
+    return _rehacer(guardado.dia, guardado.datos, guardado.plan, fijadas, quitadas, ahora, hechas)
 
 
-def devolver(guardado: PlanGuardado, id_tarea: str) -> PlanGuardado:
+def devolver(
+    guardado: PlanGuardado, id_tarea: str, hechas: Collection[str] = ()
+) -> PlanGuardado:
     """El plan con la tarea quitada otra vez entre las que se pueden programar."""
     ahora = primera_franja_editable(guardado.dia)
     quitadas = [i for i in guardado.quitadas if i != id_tarea]
     return _rehacer(
-        guardado.dia, guardado.datos, guardado.plan, guardado.fijadas, quitadas, ahora
+        guardado.dia, guardado.datos, guardado.plan, guardado.fijadas, quitadas, ahora, hechas
     )
 
 

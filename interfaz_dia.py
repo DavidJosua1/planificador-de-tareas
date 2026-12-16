@@ -13,6 +13,7 @@ from typing import Any
 import streamlit as st
 
 import interfaz_datos as comun
+import interfaz_hechas
 from planificador import presentacion as vista
 from planificador import rutina
 from planificador.almacen import Almacen, TareaFrecuente
@@ -482,7 +483,8 @@ def seccion_tareas(dia: Dia) -> None:
         id_ = tarea["id"]
         filas[id_] = tarea
         with st.container(border=True):
-            nombre, resumen, menu = st.columns([3, 8, 1], vertical_alignment="center")
+            nombre, resumen, hecha, menu = st.columns([3, 6, 2, 1], vertical_alignment="center")
+            interfaz_hechas.boton_de_fila(hecha, _fecha(), id_)
             marca = " · editada hoy" if id_ in editados else ""
             nombre.markdown(f"**{tarea['nombre']}**{marca}")
             hora = vista.valores_de_tarea(estado.datos, id_)["hora"]
