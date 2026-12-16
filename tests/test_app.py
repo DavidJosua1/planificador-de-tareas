@@ -87,7 +87,7 @@ def test_flujo_completo_desde_un_dia_vacio(app: AppTest) -> None:
     agregar_tarea(app, "Informe", con_plazo=True, hora=time(7, 0), duro=True)
     assert not app.exception
     assert len(tabla(app, "Duración (h)")) == 1
-    assert len(tabla(app, "Clase o evento")) == 1
+    assert len(tabla(app, "Evento fijo")) == 1
 
     app.button(key="planificar").click().run()
     assert not app.exception
@@ -117,7 +117,7 @@ def test_un_dia_sin_plan_no_muestra_indicadores(app: AppTest) -> None:
 def test_los_errores_del_formulario_no_cambian_el_dia(app: AppTest) -> None:
     agregar_evento(app, "Choca", time(9, 0), time(11, 0))
     assert "se solapan" in app.error[0].value
-    assert len(tabla(app, "Clase o evento")) == 3
+    assert len(tabla(app, "Evento fijo")) == 3
     agregar_tarea(app, "")
     assert any("necesita un nombre" in e.value for e in app.error)
     assert len(tabla(app, "Duración (h)")) == 10

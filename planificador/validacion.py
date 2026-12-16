@@ -195,7 +195,7 @@ def _inicios_propios(
             s for s in inicios if not rompe_el_tope(set(range(s, s + d)), clases, configuracion)
         ]
         if not inicios:
-            return [], f"junto a las clases superaría el tope de {texto_tope(configuracion)}"
+            return [], f"junto a los eventos fijos superaría el tope de {texto_tope(configuracion)}"
 
     if tarea.plazo_duro and tarea.plazo is not None:
         inicios = [s for s in inicios if s + d <= tarea.plazo]

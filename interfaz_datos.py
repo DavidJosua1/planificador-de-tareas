@@ -1,4 +1,4 @@
-"""Pestañas de lo que se guarda: plantillas, recurrentes, horario e historial.
+"""Pestañas de lo que se guarda: plantillas, recurrentes, eventos fijos e historial.
 
 Solo widgets y estado, como `app.py`. Guardar y validar le toca a
 `planificador.almacen`; las tablas se arman en `planificador.presentacion`.
@@ -12,7 +12,7 @@ from typing import Any
 import streamlit as st
 
 from planificador import presentacion as vista
-from planificador.almacen import Almacen, Clase, Plantilla, Recurrente
+from planificador.almacen import Almacen, EventoSemanal, Plantilla, Recurrente
 from planificador.tiempo import MINUTOS_POR_FRANJA
 
 # Todo lo que puede fallar al leer o escribir la base. `ValueError` incluye la
@@ -243,66 +243,189 @@ def seccion_recurrentes() -> None:
         st.info("Todavía no hay tareas recurrentes.")
 
 
-# --- Horario -----------------------------------------------------------------
+# --- Filas con menú y diálogos -----------------------------------------------
+#
+# Qué diálogo está abierto se guarda en la sesión como (sección, acción, id, n).
+# `n` cambia en cada apertura, así los campos no arrastran lo de la vez anterior.
+
+ACCIONES = ["Abrir", "Editar", "Eliminar"]
 
 
-def _al_guardar_clase(p: str, actual: Clase | None) -> None:
-    def accion() -> None:
-        Almacen().guardar(
-            Clase(
-                id=actual.id if actual else None,
-                nombre=estado[f"{p}_nombre"],
-                dia_semana=estado[f"{p}_dia"],
-                inicio=estado[f"{p}_inicio"],
-                fin=estado[f"{p}_fin"],
-                vigente_desde=estado[f"{p}_vigente_desde"],
-                vigente_hasta=estado[f"{p}_vigente_hasta"],
+def abrir_dialogo(seccion: str, accion: str, id_: Any = None) -> None:
+    estado.aperturas = estado.get("aperturas", 0) + 1
+    estado.dialogo = (seccion, accion, id_, estado.aperturas)
+
+
+def cerrar_dialogo() -> None:
+    estado.pop("dialogo", None)
+
+
+def _al_elegir_accion(clave: str, seccion: str, id_: Any) -> None:
+    abrir_dialogo(seccion, estado[clave], id_)
+
+
+def menu_de_fila(contenedor: Any, seccion: str, id_: Any) -> None:
+    """El botón «⋯» de una fila."""
+    clave = f"menu_{seccion}_{id_}"
+    contenedor.menu_button(
+        "⋯",
+        ACCIONES,
+        key=clave,
+        type="tertiary",
+        on_click=_al_elegir_accion,
+        args=(clave, seccion, id_),
+    )
+
+
+def _aplicar_y_cerrar(accion: Callable[[], Any]) -> None:
+    """Hace el cambio y cierra el diálogo. Si falla, lo dice y el diálogo sigue abierto."""
+    try:
+        accion()
+    except ERRORES as fallo:
+        st.error(vista.mensaje_de_error(fallo))
+    else:
+        cerrar_dialogo()
+        st.rerun()
+
+
+def _dialogo(titulo: str, contenido: Callable[[], None]) -> None:
+    st.dialog(titulo, on_dismiss=cerrar_dialogo)(contenido)()
+
+
+# --- Eventos fijos -----------------------------------------------------------
+
+
+def _formulario_de_evento(actual: EventoSemanal | None, n: int) -> None:
+    p = f"evento_guardado_{n}"
+    hoy = date.today()
+    nombre = st.text_input(
+        "Nombre",
+        actual.nombre if actual else "",
+        key=f"{p}_nombre",
+        placeholder="Clase, trabajo, almuerzo, cita…",
+    )
+    dia = st.selectbox(
+        "Día de la semana",
+        range(7),
+        actual.dia_semana if actual else hoy.weekday(),
+        format_func=lambda d: vista.DIAS_SEMANA[d],
+        key=f"{p}_dia",
+    )
+    a, b = st.columns(2)
+    inicio = a.time_input(
+        "Inicio", actual.inicio if actual else time(8), step=MEDIA_HORA, key=f"{p}_inicio"
+    )
+    fin = b.time_input("Fin", actual.fin if actual else time(10), step=MEDIA_HORA, key=f"{p}_fin")
+    descanso = st.checkbox(
+        "Cuenta como descanso",
+        actual.descanso if actual else False,
+        key=f"{p}_descanso",
+        help="Para el almuerzo u otra pausa: corta el tope de 3 h de trabajo seguido.",
+    )
+    desde = hasta = None
+    a, b = st.columns(2)
+    if a.checkbox(
+        "Empieza en una fecha", bool(actual and actual.vigente_desde), key=f"{p}_con_desde"
+    ):
+        desde = a.date_input(
+            "Vigente desde",
+            (actual and actual.vigente_desde) or hoy,
+            format="DD/MM/YYYY",
+            key=f"{p}_desde",
+        )
+    if b.checkbox(
+        "Termina en una fecha", bool(actual and actual.vigente_hasta), key=f"{p}_con_hasta"
+    ):
+        hasta = b.date_input(
+            "Vigente hasta",
+            (actual and actual.vigente_hasta) or hoy + timedelta(weeks=16),
+            format="DD/MM/YYYY",
+            key=f"{p}_hasta",
+        )
+    guardar, cancelar, _ = st.columns([1, 1, 2])
+    if cancelar.button("Cancelar", key=f"{p}_cancelar"):
+        cerrar_dialogo()
+        st.rerun()
+    if guardar.button("Guardar", type="primary", key=f"{p}_guardar"):
+        _aplicar_y_cerrar(
+            lambda: Almacen().guardar(
+                EventoSemanal(
+                    id=actual.id if actual else None,
+                    nombre=nombre,
+                    dia_semana=dia,
+                    inicio=inicio,
+                    fin=fin,
+                    vigente_desde=desde,
+                    vigente_hasta=hasta,
+                    descanso=descanso,
+                )
             )
         )
 
-    _intentar("horario", accion)
+
+def _ver_evento(evento: EventoSemanal) -> None:
+    st.markdown(f"**{vista.DIAS_SEMANA[evento.dia_semana]}**, {evento.inicio:%H:%M} a {evento.fin:%H:%M}")
+    st.write(f"Vigencia: {vista.texto_de_vigencia(evento).lower()}")
+    st.write("Cuenta como descanso." if evento.descanso else "Cuenta como trabajo.")
+    editar, cerrar, _ = st.columns([1, 1, 2])
+    if editar.button("Editar", type="primary", key="ver_evento_editar"):
+        abrir_dialogo("eventos", "Editar", evento.id)
+        st.rerun()
+    if cerrar.button("Cerrar", key="ver_evento_cerrar"):
+        cerrar_dialogo()
+        st.rerun()
 
 
-def seccion_horario() -> None:
-    st.write("Tus clases de cada semana. Aparecen en «Mi día» mientras estén vigentes.")
-    elementos, actual = _elegir(Clase, "horario", "una clase")
-    p = _prefijo("horario", actual)
-    hoy = date.today()
-    with st.form(f"form_{p}"):
-        st.text_input("Nombre", actual.nombre if actual else "", key=f"{p}_nombre")
-        st.selectbox(
-            "Día de la semana",
-            range(7),
-            actual.dia_semana if actual else 0,
-            format_func=lambda d: vista.DIAS_SEMANA[d],
-            key=f"{p}_dia",
-        )
-        a, b = st.columns(2)
-        a.time_input(
-            "Inicio", actual.inicio if actual else time(8), step=MEDIA_HORA, key=f"{p}_inicio"
-        )
-        b.time_input("Fin", actual.fin if actual else time(10), step=MEDIA_HORA, key=f"{p}_fin")
-        a, b = st.columns(2)
-        a.date_input(
-            "Vigente desde",
-            actual.vigente_desde if actual else hoy,
-            format="DD/MM/YYYY",
-            key=f"{p}_vigente_desde",
-        )
-        b.date_input(
-            "Vigente hasta",
-            actual.vigente_hasta if actual else hoy + timedelta(weeks=16),
-            format="DD/MM/YYYY",
-            key=f"{p}_vigente_hasta",
-        )
-        st.form_submit_button("Guardar clase", on_click=_al_guardar_clase, args=(p, actual))
-    _mostrar_error("horario")
-    if actual:
-        _boton_borrar(Clase, "horario", actual)
-    if elementos:
-        st.dataframe(vista.tabla_de_clases(elementos), hide_index=True)
-    else:
-        st.info("Todavía no hay clases en el horario.")
+def _eliminar_evento(evento: EventoSemanal) -> None:
+    st.write(vista.efecto_de_eliminar(evento))
+    eliminar, cancelar, _ = st.columns([1, 1, 2])
+    if cancelar.button("Cancelar", key="eliminar_evento_cancelar"):
+        cerrar_dialogo()
+        st.rerun()
+    if eliminar.button("Eliminar", type="primary", key="eliminar_evento_confirmar"):
+        _aplicar_y_cerrar(lambda: Almacen().borrar(EventoSemanal, evento.id))
+
+
+def _mostrar_dialogo_de_eventos(por_id: dict[int | None, EventoSemanal]) -> None:
+    seccion, accion, id_, n = estado.get("dialogo") or (None, None, None, 0)
+    if seccion != "eventos":
+        return
+    if accion == "Nuevo":
+        _dialogo("Nuevo evento", lambda: _formulario_de_evento(None, n))
+        return
+    evento = por_id.get(id_)
+    if evento is None:  # se eliminó mientras tanto
+        cerrar_dialogo()
+    elif accion == "Abrir":
+        _dialogo(evento.nombre, lambda: _ver_evento(evento))
+    elif accion == "Editar":
+        _dialogo("Editar evento", lambda: _formulario_de_evento(evento, n))
+    elif accion == "Eliminar":
+        _dialogo("Eliminar evento", lambda: _eliminar_evento(evento))
+
+
+def seccion_eventos_fijos() -> None:
+    eventos = sorted(
+        Almacen().listar(EventoSemanal), key=lambda e: (e.dia_semana, e.inicio, e.id or 0)
+    )
+    st.write("Lo que ocupa la misma hora cada semana. Aparece solo en «Mi día».")
+    st.button(
+        "Nuevo evento", key="nuevo_evento", on_click=abrir_dialogo, args=("eventos", "Nuevo")
+    )
+    if not eventos:
+        st.info("Todavía no hay eventos fijos.")
+    for evento in eventos:
+        with st.container(border=True):
+            nombre, cuando, vigencia, menu = st.columns(
+                [4, 3, 4, 1], vertical_alignment="center"
+            )
+            nombre.markdown(f"**{evento.nombre}**" + (" · descanso" if evento.descanso else ""))
+            cuando.write(
+                f"{vista.DIAS_SEMANA[evento.dia_semana]} {evento.inicio:%H:%M}-{evento.fin:%H:%M}"
+            )
+            vigencia.write(vista.texto_de_vigencia(evento))
+            menu_de_fila(menu, "eventos", evento.id)
+    _mostrar_dialogo_de_eventos({e.id: e for e in eventos})
 
 
 # --- Historial ---------------------------------------------------------------
@@ -338,7 +461,7 @@ def seccion_historial() -> None:
 SECCIONES: dict[str, Callable[[], None]] = {
     "Plantillas": seccion_plantillas,
     "Recurrentes": seccion_recurrentes,
-    "Horario": seccion_horario,
+    "Eventos fijos": seccion_eventos_fijos,
     "Historial": seccion_historial,
 }
 

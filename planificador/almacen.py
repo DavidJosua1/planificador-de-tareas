@@ -1,4 +1,4 @@
-"""Persistencia local en SQLite: plantillas, recurrentes, clases y tareas hechas.
+"""Persistencia local en SQLite: plantillas, recurrentes, eventos fijos y tareas hechas.
 
 Aquí solo se guarda y se lee. Armar un día con estos datos le toca a otro módulo,
 y los solvers no saben que existe la base.
@@ -212,16 +212,21 @@ class Recurrente(Plantilla):
         return self
 
 
-class Clase(ModeloBase):
-    """Clase semanal, vigente entre dos fechas (ambas incluidas)."""
+class EventoSemanal(ModeloBase):
+    """Evento fijo de cada semana: clase, trabajo, almuerzo, cita.
+
+    La vigencia es opcional y sus fechas están incluidas. Con `descanso`, el evento
+    cuenta como pausa y no como trabajo.
+    """
 
     id: int | None = None
     nombre: Nombre
     dia_semana: DiaSemana
     inicio: time
     fin: time
-    vigente_desde: date
-    vigente_hasta: date
+    vigente_desde: date | None = None
+    vigente_hasta: date | None = None
+    descanso: bool = False
 
     @field_validator("nombre", mode="before")
     @classmethod
@@ -229,26 +234,35 @@ class Clase(ModeloBase):
         return valor.strip() if isinstance(valor, str) else valor
 
     @model_validator(mode="after")
-    def _revisar(self) -> "Clase":
+    def _revisar(self) -> "EventoSemanal":
         if self.fin <= self.inicio:
-            raise ValueError("la clase debe terminar después de empezar")
+            raise ValueError("el evento debe terminar después de empezar")
         if hora_a_franja(self.inicio) < 0:
-            raise ValueError("la clase empieza antes del inicio del día")
-        if _primera_fecha(self.dia_semana, self.vigente_desde) > self.vigente_hasta:
-            raise ValueError("la vigencia no contiene ningún día de esa clase")
+            raise ValueError("el evento empieza antes del inicio del día")
+        desde, hasta = self.vigente_desde, self.vigente_hasta
+        if desde and hasta and _primera_fecha(self.dia_semana, desde) > hasta:
+            raise ValueError("la vigencia no contiene ningún día de ese evento")
         return self
 
-    def choca_con(self, otra: "Clase") -> bool:
-        """Si algún día ambas ocupan una misma franja, con el redondeo de `Dia`."""
-        if self.dia_semana != otra.dia_semana:
+    def vigente_en(self, fecha: date) -> bool:
+        """Si el evento ocurre en esa fecha."""
+        return (
+            fecha.weekday() == self.dia_semana
+            and (self.vigente_desde is None or self.vigente_desde <= fecha)
+            and (self.vigente_hasta is None or fecha <= self.vigente_hasta)
+        )
+
+    def choca_con(self, otro: "EventoSemanal") -> bool:
+        """Si algún día ambos ocupan una misma franja, con el redondeo de `Dia`."""
+        if self.dia_semana != otro.dia_semana:
             return False
-        desde = max(self.vigente_desde, otra.vigente_desde)
-        hasta = min(self.vigente_hasta, otra.vigente_hasta)
-        if _primera_fecha(self.dia_semana, desde) > hasta:
+        inicios = [f for f in (self.vigente_desde, otro.vigente_desde) if f]
+        finales = [f for f in (self.vigente_hasta, otro.vigente_hasta) if f]
+        if inicios and finales and _primera_fecha(self.dia_semana, max(inicios)) > min(finales):
             return False
         return hora_a_franja(self.inicio) < hora_a_franja(
-            otra.fin, redondeo="arriba"
-        ) and hora_a_franja(otra.inicio) < hora_a_franja(self.fin, redondeo="arriba")
+            otro.fin, redondeo="arriba"
+        ) and hora_a_franja(otro.inicio) < hora_a_franja(self.fin, redondeo="arriba")
 
 
 class Hecha(ModeloBase):
@@ -274,23 +288,23 @@ def ruta_configurada() -> Path:
     return Path(valor).expanduser() if valor else RUTA_PREDETERMINADA
 
 
-Guardable = TypeVar("Guardable", Plantilla, Recurrente, Clase)
+Guardable = TypeVar("Guardable", Plantilla, Recurrente, EventoSemanal)
 # Plantillas y recurrentes son dos vistas de la misma tabla: una plantilla no se
 # repite y una recurrente sí.
 _TABLAS: dict[type, str] = {
     Plantilla: "tareas_guardadas",
     Recurrente: "tareas_guardadas",
-    Clase: "clases",
+    EventoSemanal: "clases",
 }
 _FILTROS: dict[type, str] = {
     Plantilla: "dias_semana = ''",
     Recurrente: "dias_semana != ''",
-    Clase: "TRUE",
+    EventoSemanal: "TRUE",
 }
 _COLUMNAS_FIJAS: dict[type, dict[str, Any]] = {
     Plantilla: {"horario": "opcional"},
     Recurrente: {"horario": "flexible"},
-    Clase: {},
+    EventoSemanal: {},
 }
 
 
@@ -371,7 +385,7 @@ class Almacen:
             conexion.row_factory = sqlite3.Row
             return conexion.execute(consulta, parametros).fetchall()
 
-    # --- Plantillas, recurrentes y clases ------------------------------------
+    # --- Plantillas, recurrentes y eventos ------------------------------------
 
     def guardar(self, elemento: Guardable) -> Guardable:
         """Crea el elemento (sin `id`) o lo reemplaza (con `id`). Devuelve lo guardado."""
@@ -382,14 +396,14 @@ class Almacen:
         datos = {c: _a_columna(v) for c, v in elemento if c != "id"}
         nuevos = {**datos, **_COLUMNAS_FIJAS[tipo]}
         with self._transaccion() as conexion:
-            if isinstance(elemento, Clase):
+            if isinstance(elemento, EventoSemanal):
                 for fila in conexion.execute(
                     "SELECT * FROM clases WHERE id IS NOT ?", (elemento.id,)
                 ):
-                    otra = _desde_fila(Clase, fila)
+                    otra = _desde_fila(EventoSemanal, fila)
                     if elemento.choca_con(otra):
                         raise ValueError(
-                            f"la clase se solapa con '{otra.nombre}' "
+                            f"el evento se solapa con '{otra.nombre}' "
                             f"({otra.inicio:%H:%M}-{otra.fin:%H:%M})"
                         )
             if elemento.id is None:

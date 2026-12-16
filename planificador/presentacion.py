@@ -19,7 +19,7 @@ import altair as alt
 from pydantic import ValidationError
 
 from planificador.algoritmos_curso.flujo_maximo import comprobar_factibilidad
-from planificador.almacen import Clase, Hecha, Plantilla, Recurrente
+from planificador.almacen import EventoSemanal, Hecha, Plantilla, Recurrente
 from planificador.ejecucion import (
     LIMITE_REPRODUCIBLE_S,
     SOLVERS,
@@ -68,14 +68,14 @@ RAMPA_AZUL = (
     "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e",
 )
 # Energía ordinal de claro a oscuro; en tema oscuro se invierte para que lo más
-# alto siga siendo lo que más resalta. El último color son las clases fijas.
-_TIPOS = ["baja", "media", "alta", "clase fija"]
+# alto siga siendo lo que más resalta. El último color son los eventos fijos.
+_TIPOS = ["baja", "media", "alta", "evento fijo"]
 _COLORES = {
     False: ["#84b9f3", "#257de0", "#0f4a96", "#b5b5b5"],
     True: ["#1757ac", "#338ced", "#9dc8f7", "#6b6b6b"],
 }
 _COLOR_CURVA = {False: "#1b64be", True: "#338ced"}
-_FILA_DE_EVENTOS = "Clases y eventos"
+_FILA_DE_EVENTOS = "Eventos fijos"
 # Igual en los dos gráficos para que las horas coincidan. Es fijo, así que se deja
 # poco: en una ventana estrecha los nombres largos se recortan.
 _ANCHO_ETIQUETAS = 150
@@ -181,7 +181,7 @@ def agregar_tarea(
 
 
 def agregar_evento(datos: Datos, nombre: str, inicio: time, fin: time) -> Datos:
-    """Copia de los datos con una clase o evento más."""
+    """Copia de los datos con un evento fijo más."""
     nombre = nombre.strip()
     if not nombre:
         raise ValueError("el evento necesita un nombre")
@@ -256,17 +256,27 @@ def tabla_de_recurrentes(recurrentes: list[Recurrente]) -> Filas:
     ]
 
 
-def tabla_de_clases(clases: list[Clase]) -> Filas:
-    """El horario semanal, de lunes a domingo y por hora."""
-    return [
-        {
-            "Día": DIAS_SEMANA[c.dia_semana],
-            "Horario": f"{c.inicio:%H:%M}-{c.fin:%H:%M}",
-            "Clase": c.nombre,
-            "Vigencia": f"{c.vigente_desde:%d/%m/%Y} a {c.vigente_hasta:%d/%m/%Y}",
-        }
-        for c in sorted(clases, key=lambda c: (c.dia_semana, c.inicio, c.vigente_desde))
-    ]
+def texto_de_vigencia(evento: EventoSemanal) -> str:
+    """Entre qué fechas vale el evento, en palabras."""
+    desde, hasta = evento.vigente_desde, evento.vigente_hasta
+    if desde and hasta:
+        return f"Del {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}"
+    if desde:
+        return f"Desde el {desde:%d/%m/%Y}"
+    if hasta:
+        return f"Hasta el {hasta:%d/%m/%Y}"
+    return "Siempre"
+
+
+def efecto_de_eliminar(evento: EventoSemanal) -> str:
+    """Qué deja de pasar si se elimina el evento."""
+    dia = DIAS_SEMANA[evento.dia_semana].lower()
+    plural = dia if dia.endswith("s") else f"{dia}s"
+    texto = f"«{evento.nombre}» se quita de todos los {plural}"
+    vigencia = texto_de_vigencia(evento)
+    if vigencia != "Siempre":
+        texto += f" ({vigencia[0].lower()}{vigencia[1:]})"
+    return texto + ". Lo que agregaste a mano no se toca."
 
 
 def tabla_de_hechas(hechas: list[Hecha]) -> Filas:
@@ -328,10 +338,10 @@ def tabla_de_tareas(datos: Datos) -> Filas:
 
 
 def tabla_de_eventos(dia: Dia) -> Filas:
-    """Las clases y eventos fijos en orden de hora."""
+    """Los eventos fijos en orden de hora."""
     return [
         {
-            "Clase o evento": e.nombre,
+            "Evento fijo": e.nombre,
             "Inicio": _hora(e.inicio, dia.configuracion),
             "Fin": _hora(e.fin, dia.configuracion),
         }
@@ -451,7 +461,7 @@ def filas_de_comparacion(dia: Dia, ejecuciones: list[Ejecucion]) -> Filas:
 def filas_del_gantt(
     dia: Dia, plan: Plan, riesgo: Mapping[str, float] | None = None
 ) -> Filas:
-    """Una barra por clase y por tarea asignada, en orden de hora.
+    """Una barra por evento fijo y por tarea asignada, en orden de hora.
 
     Los eventos comparten la primera fila; cada tarea tiene la suya.
     """
@@ -474,7 +484,7 @@ def filas_del_gantt(
         }
 
     filas = [
-        barra(_FILA_DE_EVENTOS, e.nombre, e.inicio, e.fin, "clase fija")
+        barra(_FILA_DE_EVENTOS, e.nombre, e.inicio, e.fin, "evento fijo")
         for e in sorted(dia.eventos, key=lambda e: e.inicio)
     ]
     for a in sorted(plan.asignaciones, key=lambda a: a.inicio):

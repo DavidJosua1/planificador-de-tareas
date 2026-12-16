@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from planificador.almacen import Almacen, Clase, Hecha, Plantilla, Recurrente
+from planificador.almacen import Almacen, EventoSemanal, Hecha, Plantilla, Recurrente
 
 APP = str(Path(__file__).parent.parent / "app.py")
 LUNES = date(2026, 12, 14)
@@ -59,7 +59,7 @@ def recurrente(nombre: str = "Repaso", dia: int = 0) -> Recurrente:
 def test_estan_las_pestanas_nuevas(app: AppTest) -> None:
     assert [t.label for t in app.tabs] == [
         "Día", "Plan", "Algoritmos del curso",
-        "Plantillas", "Recurrentes", "Horario", "Historial",
+        "Plantillas", "Recurrentes", "Eventos fijos", "Historial",
     ]
 
 
@@ -108,8 +108,6 @@ def test_editar_una_recurrente_no_crea_otra() -> None:
     [
         ("plantillas", Plantilla(nombre="x", duracion=1)),
         ("recurrentes", Recurrente(nombre="x", duracion=1, dias_semana={0})),
-        ("horario", Clase(nombre="x", dia_semana=0, inicio=time(8), fin=time(9),
-                          vigente_desde=date(2026, 8, 1), vigente_hasta=date(2026, 12, 31))),
     ],
 )
 def test_borrar(seccion: str, elemento) -> None:
@@ -118,14 +116,116 @@ def test_borrar(seccion: str, elemento) -> None:
     assert Almacen().listar(type(elemento)) == []
 
 
-def test_crear_una_clase_y_rechazar_otra_que_se_solapa(app: AppTest) -> None:
-    app.text_input(key=f"{prefijo(app, 'horario')}_nombre").set_value("Cálculo")
-    app = pulsar(app, "Guardar clase")
-    assert [c.nombre for c in Almacen().listar(Clase)] == ["Cálculo"]
-    app.text_input(key=f"{prefijo(app, 'horario')}_nombre").set_value("Física")
-    app = pulsar(app, "Guardar clase")
-    assert any("se solapa con 'Cálculo'" in e.value for e in app.error)
-    assert len(Almacen().listar(Clase)) == 1
+def evento_guardado(**campos) -> EventoSemanal:
+    valores = {"nombre": "Trabajo", "dia_semana": 1, "inicio": time(9), "fin": time(12)}
+    return Almacen().guardar(EventoSemanal(**{**valores, **campos}))
+
+
+def menu(app: AppTest, id_: int, accion: str) -> AppTest:
+    caja = next(m for m in app.get("menu_button") if m.key == f"menu_eventos_{id_}")
+    app = caja.click(accion).run()
+    assert not app.exception
+    return app
+
+
+def campo_de_evento(app: AppTest, campo: str) -> str:
+    return f"evento_guardado_{app.session_state['dialogo'][3]}_{campo}"
+
+
+def etiquetas(app: AppTest) -> set[str]:
+    return {b.label for b in app.button}
+
+
+def test_el_formulario_de_evento_no_aparece_hasta_pedirlo(app: AppTest) -> None:
+    assert "dialogo" not in app.session_state
+    assert not [t for t in app.text_input if (t.key or "").startswith("evento_guardado_")]
+    app = pulsar(app, "Nuevo evento")
+    assert [t for t in app.text_input if (t.key or "").startswith("evento_guardado_")]
+
+
+def test_crear_un_evento_sin_vigencia(app: AppTest) -> None:
+    app = pulsar(app, "Nuevo evento")
+    app.text_input(key=campo_de_evento(app, "nombre")).set_value("Trabajo")
+    app = pulsar(app, "Guardar")
+    (guardado,) = Almacen().listar(EventoSemanal)
+    assert guardado.nombre == "Trabajo"
+    assert (guardado.vigente_desde, guardado.vigente_hasta) == (None, None)
+    assert "dialogo" not in app.session_state
+
+
+def test_las_fechas_de_vigencia_solo_aparecen_con_su_casilla(app: AppTest) -> None:
+    app = pulsar(app, "Nuevo evento")
+    assert "Vigente hasta" not in {d.label for d in app.date_input}
+    app.checkbox(key=campo_de_evento(app, "con_hasta")).check().run()
+    assert "Vigente hasta" in {d.label for d in app.date_input}
+    assert "Vigente desde" not in {d.label for d in app.date_input}
+
+
+def test_un_evento_que_se_solapa_deja_el_dialogo_abierto() -> None:
+    evento_guardado(dia_semana=date.today().weekday(), inicio=time(8), fin=time(10))
+    app = pulsar(abrir(), "Nuevo evento")
+    app.text_input(key=campo_de_evento(app, "nombre")).set_value("Cita")
+    app = pulsar(app, "Guardar")
+    assert any("se solapa con 'Trabajo'" in e.value for e in app.error)
+    assert "dialogo" in app.session_state
+    assert len(Almacen().listar(EventoSemanal)) == 1
+
+
+def test_editar_abre_el_dialogo_lleno_y_no_crea_otro() -> None:
+    guardado = evento_guardado(descanso=True, vigente_hasta=date(2030, 1, 31))
+    app = menu(abrir(), guardado.id, "Editar")
+    assert app.text_input(key=campo_de_evento(app, "nombre")).value == "Trabajo"
+    assert app.checkbox(key=campo_de_evento(app, "descanso")).value is True
+    assert app.date_input(key=campo_de_evento(app, "hasta")).value == date(2030, 1, 31)
+    app.text_input(key=campo_de_evento(app, "nombre")).set_value("Oficina")
+    pulsar(app, "Guardar")
+    assert Almacen().listar(EventoSemanal) == [guardado.model_copy(update={"nombre": "Oficina"})]
+
+
+def test_abrir_muestra_el_evento_sin_formulario() -> None:
+    guardado = evento_guardado()
+    app = menu(abrir(), guardado.id, "Abrir")
+    assert any("09:00 a 12:00" in m.value for m in app.markdown)
+    assert "Guardar" not in etiquetas(app)
+
+
+def test_de_abrir_se_pasa_a_editar() -> None:
+    guardado = evento_guardado()
+    app = pulsar(menu(abrir(), guardado.id, "Abrir"), "Editar")
+    assert app.session_state["dialogo"][:3] == ("eventos", "Editar", guardado.id)
+
+
+def test_eliminar_pide_confirmacion_y_dice_que_afecta() -> None:
+    guardado = evento_guardado()
+    app = menu(abrir(), guardado.id, "Eliminar")
+    assert any("se quita de todos los martes" in m.value for m in app.markdown)
+    assert Almacen().listar(EventoSemanal) == [guardado]
+    pulsar(app, "Eliminar")
+    assert Almacen().listar(EventoSemanal) == []
+
+
+def test_cancelar_no_elimina() -> None:
+    guardado = evento_guardado()
+    app = pulsar(menu(abrir(), guardado.id, "Eliminar"), "Cancelar")
+    assert Almacen().listar(EventoSemanal) == [guardado]
+    assert "dialogo" not in app.session_state
+
+
+def test_no_hay_selector_de_que_hacer_con_los_eventos() -> None:
+    evento_guardado()
+    app = abrir()
+    assert not [s for s in app.selectbox if (s.key or "").startswith("elegir_horario")]
+
+
+def test_un_descanso_se_ve_como_evento_y_no_como_tarea() -> None:
+    evento_guardado(nombre="Almuerzo", dia_semana=0, inicio=time(13), fin=time(14), descanso=True)
+    recurrente()
+    app = abrir_mi_dia(abrir())
+    assert list(tabla(app, "Evento fijo")["Evento fijo"]) == ["Almuerzo"]
+    assert len(tabla(app, "Duración (h)")) == 1
+    app.button(key="planificar").click().run()
+    assert not app.exception
+    assert {m.label: m.value for m in app.metric}["Tareas planificadas"] == "1 de 1"
 
 
 def test_el_historial_lista_y_deshace() -> None:
@@ -225,7 +325,7 @@ def test_avisa_si_un_evento_a_mano_choca_con_una_clase() -> None:
     app.time_input(key=f"{p}_inicio").set_value(time(9))
     app.time_input(key=f"{p}_fin").set_value(time(11))
     app = pulsar(app, "Agregar evento")
-    Almacen().guardar(Clase(nombre="Cálculo", dia_semana=0, inicio=time(8), fin=time(10),
+    Almacen().guardar(EventoSemanal(nombre="Cálculo", dia_semana=0, inicio=time(8), fin=time(10),
                             vigente_desde=date(2026, 8, 1), vigente_hasta=date(2026, 12, 31)))
     app.run()
     assert not app.exception

@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from planificador import almacen as modulo
-from planificador.almacen import Almacen, Clase, Hecha, Plantilla, Recurrente
+from planificador.almacen import Almacen, EventoSemanal, Hecha, Plantilla, Recurrente
 from planificador.aprendizaje import factores_por_categoria
 
 LUNES = date(2026, 12, 14)
@@ -25,7 +25,7 @@ def base(ruta: Path) -> Almacen:
     return Almacen(ruta)
 
 
-def clase(**campos) -> Clase:
+def clase(**campos) -> EventoSemanal:
     valores = {
         "nombre": "Cálculo",
         "dia_semana": 0,
@@ -34,7 +34,7 @@ def clase(**campos) -> Clase:
         "vigente_desde": date(2026, 8, 1),
         "vigente_hasta": date(2026, 12, 31),
     }
-    return Clase(**{**valores, **campos})
+    return EventoSemanal(**{**valores, **campos})
 
 
 def hecha(id_tarea: str = "informe", **campos) -> Hecha:
@@ -138,7 +138,7 @@ def test_la_migracion_conserva_todo(ruta: Path) -> None:
             dias_semana={0}, activa=False,
         ),
     ]
-    assert base.listar(Clase) == [clase(id=2, dia_semana=1)]
+    assert base.listar(EventoSemanal) == [clase(id=2, dia_semana=1)]
     assert base.hechas() == [hecha()]
 
 
@@ -326,7 +326,7 @@ def test_rechaza_clases_solapadas(base: Almacen, campos: dict) -> None:
     primera = base.guardar(clase(fin=time(10, 15) if "inicio" in campos else time(10)))
     with pytest.raises(ValueError, match="se solapa con 'Cálculo'"):
         base.guardar(clase(nombre="Física", **campos))
-    assert base.listar(Clase) == [primera]
+    assert base.listar(EventoSemanal) == [primera]
 
 
 @pytest.mark.parametrize(
@@ -341,20 +341,20 @@ def test_rechaza_clases_solapadas(base: Almacen, campos: dict) -> None:
 def test_admite_clases_que_no_se_solapan(base: Almacen, campos: dict) -> None:
     base.guardar(clase())
     base.guardar(clase(nombre="Física", **campos))
-    assert len(base.listar(Clase)) == 2
+    assert len(base.listar(EventoSemanal)) == 2
 
 
 def test_vigencias_que_se_cruzan_sin_compartir_ese_dia(base: Almacen) -> None:
     base.guardar(clase(vigente_hasta=date(2026, 12, 18)))
     # Se cruzan del martes 15 al viernes 18: ningún lunes en común.
     base.guardar(clase(vigente_desde=date(2026, 12, 15), vigente_hasta=date(2027, 6, 1)))
-    assert len(base.listar(Clase)) == 2
+    assert len(base.listar(EventoSemanal)) == 2
 
 
 def test_editar_una_clase_no_choca_consigo_misma(base: Almacen) -> None:
     guardada = base.guardar(clase())
     base.guardar(guardada.model_copy(update={"fin": time(11)}))
-    assert base.listar(Clase)[0].fin == time(11)
+    assert base.listar(EventoSemanal)[0].fin == time(11)
 
 
 def test_editar_una_clase_hasta_pisar_otra_no_cambia_nada(base: Almacen) -> None:
@@ -362,7 +362,7 @@ def test_editar_una_clase_hasta_pisar_otra_no_cambia_nada(base: Almacen) -> None
     segunda = base.guardar(clase(nombre="Física", inicio=time(10), fin=time(12)))
     with pytest.raises(ValueError, match="se solapa"):
         base.guardar(segunda.model_copy(update={"inicio": time(9)}))
-    assert base.listar(Clase)[1] == segunda
+    assert base.listar(EventoSemanal)[1] == segunda
 
 
 # --- Tareas hechas -----------------------------------------------------------
@@ -405,3 +405,45 @@ def test_el_historial_alimenta_a_aprendizaje(base: Almacen) -> None:
     assert factores_por_categoria(base.historial()) == {}  # dos no alcanzan
     base.marcar_hecha(hecha("c", real=4.0))
     assert factores_por_categoria(base.historial()) == {"estudio": 1.5}
+
+
+# --- Vigencia opcional y descanso --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("desde", "hasta", "fecha", "vigente"),
+    [
+        (None, None, date(2040, 1, 2), True),
+        (LUNES, None, date(2040, 1, 2), True),
+        (LUNES, None, date(2026, 12, 7), False),
+        (None, LUNES, date(2026, 12, 7), True),
+        (None, LUNES, date(2026, 12, 21), False),
+        (None, None, date(2026, 12, 15), False),
+    ],
+)
+def test_vigencia_opcional(
+    desde: date | None, hasta: date | None, fecha: date, vigente: bool
+) -> None:
+    assert clase(vigente_desde=desde, vigente_hasta=hasta).vigente_en(fecha) is vigente
+
+
+def test_se_guardan_la_vigencia_vacia_y_el_descanso(ruta: Path) -> None:
+    guardado = Almacen(ruta).guardar(
+        clase(nombre="Almuerzo", vigente_desde=None, vigente_hasta=None, descanso=True)
+    )
+    assert Almacen(ruta).listar(EventoSemanal) == [guardado]
+    assert guardado.descanso
+
+
+@pytest.mark.parametrize(
+    ("campos", "choca"),
+    [
+        ({"vigente_desde": None, "vigente_hasta": None}, True),
+        ({"vigente_desde": date(2030, 1, 1), "vigente_hasta": None}, False),
+        ({"vigente_desde": None, "vigente_hasta": date(2026, 7, 1)}, False),
+        ({"vigente_desde": date(2026, 12, 1), "vigente_hasta": None}, True),
+    ],
+)
+def test_choques_con_vigencia_abierta(campos: dict, choca: bool) -> None:
+    assert clase().choca_con(clase(**campos)) is choca
+    assert clase(**campos).choca_con(clase()) is choca

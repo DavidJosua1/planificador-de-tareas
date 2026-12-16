@@ -240,7 +240,7 @@ def test_el_gantt_tiene_una_barra_por_clase_y_por_tarea_asignada() -> None:
     barras = vista.filas_del_gantt(dia, plan)
     assert len(barras) == len(dia.eventos) + len(plan.asignaciones)
     clase = barras[0]
-    assert (clase["tipo"], clase["inicio"], clase["fin"]) == ("clase fija", 9.0, 11.0)
+    assert (clase["tipo"], clase["inicio"], clase["fin"]) == ("evento fijo", 9.0, 11.0)
     informe = next(b for b in barras if b["nombre"] == "Informe")
     assert (informe["tipo"], informe["horario"]) == ("alta", "06:00-07:30")
 
@@ -266,7 +266,7 @@ def test_los_dos_graficos_comparten_horas_y_margen(oscuro: bool) -> None:
     linea = curva["layer"][0]["encoding"]
     assert gantt["encoding"]["x"]["scale"]["domain"] == linea["x"]["scale"]["domain"] == [6.0, 22.0]
     assert gantt["encoding"]["y"]["axis"]["minExtent"] == linea["y"]["axis"]["minExtent"]
-    assert gantt["encoding"]["color"]["scale"]["domain"] == ["baja", "media", "alta", "clase fija"]
+    assert gantt["encoding"]["color"]["scale"]["domain"] == ["baja", "media", "alta", "evento fijo"]
 
 
 # --- Los cinco solvers -------------------------------------------------------

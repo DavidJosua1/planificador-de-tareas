@@ -8,8 +8,8 @@ from collections.abc import Collection
 from datetime import date, datetime, time
 from typing import Any
 
-from planificador.almacen import Almacen, Clase, Recurrente
-from planificador.modelos import Dia
+from planificador.almacen import Almacen, EventoSemanal, Recurrente
+from planificador.modelos import Configuracion, Dia, EventoFijo, Plan
 from planificador.tiempo import hora_a_franja
 
 Datos = dict[str, Any]
@@ -37,13 +37,74 @@ def _tarea(recurrente: Recurrente, fecha: date) -> Datos:
     return tarea
 
 
-def _evento(clase: Clase) -> Datos:
+# El prefijo viene de cuando todos los eventos fijos eran clases. Se conserva
+# porque lo quitado de un día está anotado con este id.
+_PREFIJO_EVENTO = "clase-"
+_CATEGORIA_DESCANSO = "descanso"
+
+
+def _evento(evento: EventoSemanal) -> Datos:
     return {
-        "id": f"clase-{clase.id}",
-        "nombre": clase.nombre,
-        "inicio": f"{clase.inicio:%H:%M}",
-        "fin": f"{clase.fin:%H:%M}",
+        "id": f"{_PREFIJO_EVENTO}{evento.id}",
+        "nombre": evento.nombre,
+        "inicio": f"{evento.inicio:%H:%M}",
+        "fin": f"{evento.fin:%H:%M}",
     }
+
+
+def _pausa(evento: Datos, num_franjas: int) -> Datos | None:
+    """El evento como tarea de descanso clavada en su hora.
+
+    Los eventos fijos cuentan como trabajo para el tope; una tarea de categoría
+    "descanso", no. Devuelve None si el evento cae entero después del día.
+    """
+    franjas = _franjas(evento)
+    fin = min(franjas.stop, num_franjas)
+    if franjas.start >= fin:
+        return None
+    return {
+        "id": evento["id"],
+        "nombre": evento["nombre"],
+        "duracion": fin - franjas.start,
+        "prioridad": 3,
+        "energia": "baja",
+        "categoria": _CATEGORIA_DESCANSO,
+        "obligatoria": True,
+        "ventanas": [[franjas.start, fin]],
+        # Sin plazo, EDF la dejaría para el final y otra tarea le quitaría la hora.
+        "plazo": fin,
+        "plazo_duro": True,
+    }
+
+
+def es_pausa(tarea: Datos) -> bool:
+    """Si esta tarea del día es en realidad un evento fijo que cuenta como descanso."""
+    return (
+        tarea["id"].startswith(_PREFIJO_EVENTO)
+        and tarea.get("categoria") == _CATEGORIA_DESCANSO
+    )
+
+
+def separar_pausas(dia: Dia, plan: Plan) -> tuple[Dia, Plan]:
+    """El día y su plan con los descansos fijos de vuelta como eventos.
+
+    Es lo que se muestra y lo que se simula: un almuerzo no tarda un 25 % más.
+    """
+    pausas = [t for t in dia.tareas if es_pausa(t.model_dump()) and t.ventanas]
+    ids = {t.id for t in pausas}
+    eventos = [
+        *dia.eventos,
+        *(
+            EventoFijo(id=t.id, nombre=t.nombre, inicio=t.ventanas[0][0], fin=t.ventanas[0][1])
+            for t in pausas
+        ),
+    ]
+    tareas = [t for t in dia.tareas if t.id not in ids]
+    asignaciones = [a for a in plan.asignaciones if a.id_tarea not in ids]
+    return (
+        dia.model_copy(update={"tareas": tareas, "eventos": eventos}),
+        plan.model_copy(update={"asignaciones": asignaciones}),
+    )
 
 
 def sin_hechas(datos: Datos, hechas: Collection[str]) -> Datos:
@@ -83,7 +144,7 @@ def _cabe(tarea: Datos, ocupadas: set[int]) -> bool:
 def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
     """El día de `fecha` y los choques entre lo agregado a mano y lo guardado.
 
-    Incluye las recurrentes activas y las clases vigentes que tocan esa fecha, menos
+    Incluye las recurrentes activas y los eventos fijos vigentes que tocan esa fecha, menos
     lo que se quitó de ese día, más lo agregado a mano. Lo agregado a mano nunca se
     descarta: si un evento suyo se solapa con uno guardado, ese día manda el suyo.
     """
@@ -92,30 +153,29 @@ def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
     quitados = almacen.quitados(fecha)
     avisos: list[str] = []
 
-    clases = [
-        c
-        for c in almacen.listar(Clase)
-        if c.dia_semana == dia_semana and c.vigente_desde <= fecha <= c.vigente_hasta
-    ]
+    semanales = [e for e in almacen.listar(EventoSemanal) if e.vigente_en(fecha)]
+    num_franjas = Configuracion().num_franjas
     eventos = []
-    for evento in map(_evento, clases):
-        if evento["id"] in quitados["eventos"]:
+    pausas = []
+    for semanal in semanales:
+        evento = _evento(semanal)
+        if evento["id"] in quitados["eventos"] | quitados["tareas"]:
             continue
         choque = next(
-            (
-                m
-                for m in a_mano["eventos"]
-                if set(_franjas(m)) & set(_franjas(evento))
-            ),
+            (m for m in a_mano["eventos"] if set(_franjas(m)) & set(_franjas(evento))),
             None,
         )
-        if choque is None:
-            eventos.append(evento)
-        else:
+        if choque is not None:
             avisos.append(
                 f"«{evento['nombre']}» no aparece este día porque choca con "
                 f"«{choque['nombre']}», que agregaste a mano."
             )
+            continue
+        pausa = _pausa(evento, num_franjas) if semanal.descanso else None
+        if pausa is None:
+            eventos.append(evento)
+        else:
+            pausas.append(pausa)
     eventos += a_mano["eventos"]
     eventos.sort(key=lambda e: _franjas(e).start)
 
@@ -125,7 +185,9 @@ def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
         if r.activa and dia_semana in r.dias_semana
     ]
     tareas = [t for t in tareas if t["id"] not in quitados["tareas"]] + a_mano["tareas"]
+    tareas += pausas
     ocupadas = {f for e in eventos for f in _franjas(e)}
+    ocupadas |= {f for p in pausas for f in range(*p["ventanas"][0])}
     for tarea in a_mano["tareas"]:
         if not _cabe(tarea, ocupadas):
             avisos.append(

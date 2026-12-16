@@ -147,6 +147,13 @@ def al_agregar_evento(p: str) -> None:
     )
 
 
+def quitar_evento_o_descanso(datos: dict, id_evento: str) -> dict:
+    """Un evento que cuenta como descanso está guardado en el día como tarea."""
+    if any(t["id"] == id_evento and rutina.es_pausa(t) for t in datos.get("tareas", [])):
+        return vista.quitar_tarea(datos, id_evento)
+    return vista.quitar_evento(datos, id_evento)
+
+
 def al_quitar(quitar: Callable[[dict, str], dict], clave: str) -> None:
     if estado[clave] is not None:
         try:
@@ -162,9 +169,10 @@ def al_quitar(quitar: Callable[[dict, str], dict], clave: str) -> None:
 def seccion_tareas(dia: Dia) -> None:
     v = estado.version
     st.subheader("Tareas")
-    nombres = {t.id: t.nombre for t in dia.tareas}
-    if dia.tareas:
-        st.dataframe(vista.tabla_de_tareas(estado.datos), hide_index=True)
+    tareas = [t for t in estado.datos.get("tareas", []) if not rutina.es_pausa(t)]
+    nombres = {t["id"]: t["nombre"] for t in tareas}
+    if tareas:
+        st.dataframe(vista.tabla_de_tareas({**estado.datos, "tareas": tareas}), hide_index=True)
         columna, boton = st.columns([3, 1], vertical_alignment="bottom")
         columna.selectbox(
             "Tarea a quitar",
@@ -218,10 +226,11 @@ def seccion_tareas(dia: Dia) -> None:
 
 def seccion_eventos(dia: Dia) -> None:
     v = estado.version
-    st.subheader("Clases y eventos fijos")
-    if dia.eventos:
-        st.dataframe(vista.tabla_de_eventos(dia), hide_index=True)
-        nombres = {e.id: e.nombre for e in dia.eventos}
+    st.subheader("Eventos fijos")
+    visible, _ = rutina.separar_pausas(dia, Plan(estado="UNKNOWN"))
+    if visible.eventos:
+        st.dataframe(vista.tabla_de_eventos(visible), hide_index=True)
+        nombres = {e.id: e.nombre for e in visible.eventos}
         columna, boton = st.columns([3, 1], vertical_alignment="bottom")
         columna.selectbox(
             "Evento a quitar",
@@ -235,13 +244,13 @@ def seccion_eventos(dia: Dia) -> None:
             "Quitar evento",
             key="boton_quitar_evento",
             on_click=al_quitar,
-            args=(vista.quitar_evento, f"quitar_evento_{v}"),
+            args=(quitar_evento_o_descanso, f"quitar_evento_{v}"),
         )
     else:
-        st.info("No hay clases ni eventos.")
+        st.info("No hay eventos fijos.")
 
     p = f"evento_{v}"
-    with st.expander("Agregar clase o evento", expanded="error_evento" in estado):
+    with st.expander("Agregar evento fijo", expanded="error_evento" in estado):
         with st.form(f"form_{p}"):
             st.text_input("Nombre", key=f"{p}_nombre")
             a, b = st.columns(2)
@@ -286,9 +295,10 @@ def seccion_plan(umbral: float) -> None:
             st.error(f"**No hay plan.** {motivo}")
         return
 
+    dia, plan = rutina.separar_pausas(dia, plan)
     filas = vista.filas_de_riesgo(dia, plan, riesgo, umbral)
     comprometidas = sum(f["Estado"] != vista.A_TIEMPO for f in filas)
-    mostrar_indicadores(dia, ejecucion, comprometidas, umbral)
+    mostrar_indicadores(dia, plan, ejecucion, comprometidas, umbral)
 
     with st.container(border=True):
         oscuro = st.context.theme.type == "dark"
@@ -305,12 +315,14 @@ def seccion_plan(umbral: float) -> None:
         st.warning(aviso)
 
 
-def mostrar_indicadores(dia: Dia, ejecucion: Ejecucion, en_riesgo: int, umbral: float) -> None:
+def mostrar_indicadores(
+    dia: Dia, plan: Plan, ejecucion: Ejecucion, en_riesgo: int, umbral: float
+) -> None:
     """Las tres cifras del plan."""
     planificadas, riesgo, tiempo = st.columns(3)
     planificadas.metric(
         "Tareas planificadas",
-        f"{len(ejecucion.plan.asignaciones)} de {len(dia.tareas)}",
+        f"{len(plan.asignaciones)} de {len(dia.tareas)}",
         border=True,
     )
     riesgo.metric(
@@ -496,7 +508,7 @@ def principal() -> None:
 
     if planificar:
         if not dia.tareas and not dia.eventos:
-            lateral.error("El día está vacío: agrega tareas o clases.")
+            lateral.error("El día está vacío: agrega tareas o eventos fijos.")
         elif solver in SOLVERS_DE_BUSQUEDA and len(dia.tareas) > vista.MAX_TAREAS_CURSO:
             lateral.error(
                 f"{vista.NOMBRES_SOLVER[solver]} es para días de hasta "
@@ -507,8 +519,9 @@ def principal() -> None:
                 ejecucion = resolver_dia(dia, solver, vista.LIMITE_NODOS_COMPARACION)
                 riesgo = {}
                 if ejecucion.plan.estado in ("OPTIMAL", "FEASIBLE"):
+                    visible, plan = rutina.separar_pausas(dia, ejecucion.plan)
                     riesgo = simular_riesgo(
-                        ejecucion.plan, dia.tareas, dia.eventos, dia.configuracion
+                        plan, visible.tareas, visible.eventos, visible.configuracion
                     )
             estado.resultado = {
                 "clave": clave, "dia": dia, "ejecucion": ejecucion, "riesgo": riesgo
