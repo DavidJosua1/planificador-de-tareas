@@ -75,3 +75,9 @@ Cada entrada dice el contexto, las alternativas, qué se eligió y por qué. Lo 
 
 ### D10. Partir en bloques reemplaza la opción A
 - **Elegí:** si la duración aprendida pasa de 3 h, la tarea del día se planifica como "Nombre (1 de 2)" y "Nombre (2 de 2)", con la segunda después de la primera. Marcarla como hecha marca ambas. La opción A queda solo para cuando tampoco se puede partir (su ventana o su plazo duro no lo permiten).
+
+### D11. Las preferencias sí ajustan pesos
+- **Contexto:** la fase 9 original en CLAUDE.md decía "sin ajustar los pesos del objetivo". El encargo pide explícitamente aprender "con un promedio móvil exponencial sobre los pesos, con límites".
+- **Elegí:** lo que dice el encargo, por ser posterior. Solo se ajustan tres pesos (energía, prioridad y descanso), con α = 0,15 y acotados a entre la mitad y el doble; la energía nunca pesa menos que la prioridad. Solo se aprende de cambios que llegaste a guardar, solo afecta a "Mi día" y a la semana, se ve en pantalla, se puede apagar y se puede olvidar.
+- **Qué enseña cada edición:** mover a una hora de más o menos energía mueve el peso de la energía; moverla antes o después, el de la prioridad; quitar algo que formaba parte de 2 h o más seguidas sube el del descanso. Fijar es parte de mover.
+- **Para revisar:** esta correspondencia es una heurística razonable, no algo medido con datos tuyos.

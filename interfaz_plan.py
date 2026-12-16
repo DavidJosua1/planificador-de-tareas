@@ -14,6 +14,7 @@ import interfaz_datos as comun
 from planificador import dias_guardados as cambios
 from planificador import presentacion as vista
 from planificador import rutina
+from planificador import preferencias
 from planificador.duraciones import id_original
 from planificador.almacen import Almacen, PlanGuardado
 from planificador.ejecucion import Ejecucion
@@ -159,9 +160,14 @@ def _cancelar(columna: Any, p: str) -> None:
         st.rerun()
 
 
-def _aplicar(nuevo: PlanGuardado) -> None:
+def _aplicar(anterior: PlanGuardado, nuevo: PlanGuardado) -> None:
+    def guardar() -> None:
+        almacen = Almacen()
+        almacen.guardar_plan(nuevo)
+        preferencias.aprender(almacen, anterior, nuevo)
+
     estado.pop("propuesta_de_plan", None)
-    comun.aplicar_y_cerrar(lambda: Almacen().guardar_plan(nuevo))
+    comun.aplicar_y_cerrar(guardar)
 
 
 def _botones(
@@ -182,7 +188,7 @@ def _botones(
         aceptar, cancelar = st.columns(2)
         _cancelar(cancelar, p)
         if aceptar.button("Guardar de todos modos", type="primary", key=f"{p}_confirmar"):
-            _aplicar(nuevo)
+            _aplicar(guardado, nuevo)
         return
     aceptar, cancelar = st.columns(2)
     _cancelar(cancelar, p)
@@ -200,7 +206,7 @@ def _botones(
     if cambios.recien_fuera(guardado, nuevo):
         estado.propuesta_de_plan = (intento, nuevo)
         st.rerun()
-    _aplicar(nuevo)
+    _aplicar(guardado, nuevo)
 
 
 def _contenido(guardado: PlanGuardado, accion: str, id_: str, n: int) -> None:

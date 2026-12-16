@@ -15,7 +15,7 @@ from datetime import date, timedelta
 from math import floor
 from typing import Any
 
-from planificador import dias_guardados, duraciones, riesgo_semana, rutina
+from planificador import dias_guardados, duraciones, preferencias, riesgo_semana, rutina
 from planificador.almacen import Almacen, Pendiente, PlanGuardado
 from planificador.ejecucion import con_modo_reproducible
 from planificador.macro import DiaMacro, TareaMacro, partir, resolver_macro
@@ -135,6 +135,7 @@ def _resolver_dia(
     if guardado is not None:
         # Conserva lo que el usuario fijó o quitó en ese plan.
         return dias_guardados.volver_a_planificar(guardado, dia, datos, hoy, factores)
+    dia = preferencias.aplicar(dia, preferencias.vigentes(almacen))
     r = duraciones.resolver(dia, factores, solver, 200_000, partir=True)
     return PlanGuardado(
         datos=datos, dia=r.dia, plan=r.ejecucion.plan, riesgo=r.riesgo, solver=solver,
