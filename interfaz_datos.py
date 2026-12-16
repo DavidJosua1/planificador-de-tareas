@@ -6,7 +6,7 @@ Solo widgets y estado, como `app.py`. Guardar y validar le toca a
 
 import sqlite3
 from collections.abc import Callable
-from datetime import date, datetime, time, timedelta
+from datetime import date, time, timedelta
 from typing import Any
 
 import streamlit as st
@@ -422,35 +422,6 @@ def _mostrar_dialogo_de_tareas(por_id: dict[int | None, TareaFrecuente]) -> None
         dialogo("Eliminar tarea", lambda: _eliminar_tarea(tarea))
 
 
-def _al_agregar_al_dia(tarea: TareaFrecuente) -> None:
-    def accion() -> None:
-        plazo = ventana = None
-        if tarea.hora_plazo:
-            fecha = date.fromisoformat(estado.datos["fecha"])
-            plazo = datetime.combine(fecha, tarea.hora_plazo)
-        if tarea.hora:
-            fin = datetime.combine(date.min, tarea.hora) + tarea.duracion * MEDIA_HORA
-            ventana = (tarea.hora, fin.time())
-        elif tarea.desde and tarea.hasta:
-            ventana = (tarea.desde, tarea.hasta)
-        nuevos = vista.agregar_tarea(
-            estado.datos,
-            tarea.nombre,
-            tarea.duracion * HORAS_POR_FRANJA,
-            prioridad=tarea.prioridad,
-            energia=tarea.energia,
-            categoria=tarea.categoria,
-            plazo=plazo,
-            plazo_duro=tarea.plazo_duro,
-            obligatoria=tarea.obligatoria or tarea.horario == "fijo",
-            ventana=ventana,
-        )
-        cambiar_dia(nuevos)
-        estado.version += 1
-
-    _intentar("tareas", accion)
-
-
 def seccion_tareas_frecuentes() -> None:
     tareas = Almacen().listar(TareaFrecuente)
     st.write("Tareas que haces a menudo. Las que se repiten aparecen solas en «Mi día».")
@@ -460,16 +431,9 @@ def seccion_tareas_frecuentes() -> None:
         st.info("Todavía no hay tareas frecuentes.")
     for tarea in tareas:
         with st.container(border=True):
-            nombre, resumen, agregar, menu = st.columns([3, 6, 2, 1], vertical_alignment="center")
+            nombre, resumen, menu = st.columns([3, 8, 1], vertical_alignment="center")
             nombre.markdown(f"**{tarea.nombre}**")
             resumen.write(vista.resumen_de_tarea(tarea))
-            if tarea.activa and (not tarea.dias_semana or tarea.horario == "opcional"):
-                agregar.button(
-                    "Agregar al día",
-                    key=f"agregar_frecuente_{tarea.id}",
-                    on_click=_al_agregar_al_dia,
-                    args=(tarea,),
-                )
             menu_de_fila(menu, "tareas", tarea.id)
     _mostrar_dialogo_de_tareas({t.id: t for t in tareas})
 

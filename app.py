@@ -375,6 +375,7 @@ def principal() -> None:
     )
     with pestana_dia:
         interfaz_dia.seccion_tareas(dia)
+        interfaz_dia.seccion_sugerencias()
         interfaz_dia.seccion_eventos(dia)
     with pestana_plan:
         seccion_plan(umbral)

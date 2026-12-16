@@ -41,9 +41,11 @@ from planificador.rutina import (
     PREFIJO_PAUSA,
     es_de_hora_fija,
     es_pausa,
+    id_de_sugerencia,
     origen_guardado,
     pausa_del_dia,
 )
+from planificador.tope import rompe_el_tope
 from planificador.validacion import analizar, detectar_ciclo, revisar_referencias
 
 Datos = dict[str, Any]
@@ -316,6 +318,62 @@ def editar_tarea(datos: Datos, id_tarea: str, cambios: Mapping[str, Any]) -> Dat
         raise ValueError(
             "las dependencias forman un ciclo: " + " → ".join(nombres[i] for i in ciclo)
         )
+    return nuevos
+
+
+def agregar_sugerencia(
+    datos: Datos, frecuente: TareaFrecuente, horas: float, hora: time | None
+) -> Datos:
+    """Copia de los datos con la tarea frecuente agregada al día.
+
+    Sin `hora`, la ubica el solver, con la ventana y el plazo de la tarea frecuente. Con
+    `hora`, queda clavada ahí como una tarea de horario fijo, y se rechaza si pisa algo
+    que ya tiene hora, si rompe el tope o si termina después de su plazo duro.
+    """
+    plazo = ventana = None
+    if hora is None:
+        if frecuente.hora_plazo:
+            plazo = datetime.combine(date.fromisoformat(datos["fecha"]), frecuente.hora_plazo)
+        if frecuente.desde and frecuente.hasta:
+            ventana = (frecuente.desde, frecuente.hasta)
+    nuevos = agregar_tarea(
+        datos, frecuente.nombre, horas,
+        prioridad=frecuente.prioridad, energia=frecuente.energia, categoria=frecuente.categoria,
+        plazo=plazo, plazo_duro=frecuente.plazo_duro, ventana=ventana,
+    )
+    tarea = nuevos["tareas"][-1]
+    tarea["id"] = nuevo_id(id_de_sugerencia(frecuente), _ids(datos, "tareas"))
+    if hora is None:
+        return nuevos
+
+    inicio_dia = _inicio_del_dia(datos)
+    conf = Configuracion.model_validate(datos.get("configuracion", {}))
+    desde = hora_a_franja(hora, inicio_dia)
+    hasta = desde + tarea["duracion"]
+    if desde < 0 or hasta > conf.num_franjas:
+        raise ValueError("la tarea no cabe en el día a esa hora")
+    if frecuente.plazo_duro and frecuente.hora_plazo:
+        if hasta > hora_a_franja(frecuente.hora_plazo, inicio_dia):
+            raise ValueError(f"terminaría después de su plazo ({frecuente.hora_plazo:%H:%M})")
+    _exigir_libre(datos, None, desde, hasta)
+    dia = validar(datos)
+    de_fijas: set[int] = set()
+    for otra in dia.tareas:
+        escrita = otra.model_dump()
+        if es_pausa(escrita) or not es_de_hora_fija(escrita):
+            continue
+        suyas = set(range(*otra.ventanas[0]))
+        if suyas & set(range(desde, hasta)):
+            raise ValueError(f"se solapan: a esa hora ya tienes «{otra.nombre}»")
+        if otra.categoria not in conf.categorias_descanso:
+            de_fijas |= suyas
+    de_eventos = {f for e in dia.eventos for f in range(e.inicio, e.fin)}
+    if tarea["categoria"] not in conf.categorias_descanso and rompe_el_tope(
+        de_fijas | set(range(desde, hasta)), de_eventos, conf
+    ):
+        raise ValueError("a esa hora quedaría con más de 3 h de trabajo seguido")
+    tarea |= {"obligatoria": True, "ventanas": [[desde, hasta]], "plazo": hasta, "plazo_duro": True}
+    validar(nuevos)
     return nuevos
 
 

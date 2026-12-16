@@ -92,7 +92,7 @@ planificador/
 │   ├── riesgo.py               # simulación de Monte Carlo
 │   ├── aprendizaje.py          # corrección de duraciones por categoría
 │   ├── almacen.py              # persistencia en SQLite: tareas frecuentes, eventos fijos, hechas y cambios por fecha
-│   ├── rutina.py               # arma el día de una fecha con lo guardado y lo agregado a mano
+│   ├── rutina.py               # arma el día de una fecha con lo guardado y lo cambiado a mano; calcula las sugerencias
 │   ├── replanificacion.py      # replanificación estable con AddHint
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija
@@ -321,18 +321,18 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 1. ✅ Paso 1: `almacen.py`.
 2. ✅ Paso 2: `rutina.py`.
 3. ✅ Paso 3: primera versión de las pestañas y de "Mi día".
-4. **Etapa A — usabilidad** (A1 a A5 completos; **lo siguiente es A6**):
+4. ✅ **Etapa A — usabilidad** (completa, A1 a A6; **lo siguiente es B1**):
    - ✅ **A1**: esquema nuevo de la base, con migraciones que conservan lo guardado y dejan antes una copia (`.bak`).
    - ✅ **A2**: **lo agregado a mano nunca se borra** al rearmar el día, cambiar de fecha o de origen ni reiniciar la app: se guarda por fecha. En un choque con lo guardado, ese día gana lo agregado a mano, y se avisa. Solo se guarda lo de "Mi día".
    - ✅ **A3**: **Eventos fijos**, en uno o varios días de la semana, con vigencia (desde/hasta) opcional y un `Tipo` obligatorio: *Ocupado* (clase, trabajo, cita) o *Pausa* (almuerzo, descanso). Como los eventos cuentan como trabajo para el tope, uno de pausa llega al solver como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers; en el riesgo y en el gráfico se trata como evento fijo, sin simularle la duración.
    - ✅ **A4**: **Tareas frecuentes** (ese es el nombre; reemplaza a plantillas y recurrentes), con repetición (nunca o días de la semana) y horario:
      - *flexible*: el solver elige la hora, dentro de la ventana si la tiene;
      - *fijo*: entra a su hora exacta. **Si ese día choca con un evento o rompería el tope, queda fuera con un aviso**, para no volver infactible el día entero;
-     - *opcional*: no entra sola. Por ahora se agrega con un botón **"Agregar al día"** en su fila, que **es temporal hasta A6**.
-   - **Patrón de interfaz** (ya aplicado en Eventos fijos y Tareas frecuentes):
+     - *opcional*: no entra sola. Aparece como sugerencia del día (A6).
+   - **Patrón de interfaz** (ya aplicado en Día, Eventos fijos y Tareas frecuentes):
      - ningún texto asume que el usuario tiene clases;
      - los formularios no aparecen por defecto: un botón ("Nuevo evento", "Nueva tarea") abre un `st.dialog` solo con ese formulario;
-     - cada fila tiene un menú "⋯" (`st.menu_button`) solo con Editar y Eliminar. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
+     - cada fila tiene un menú "⋯" (`st.menu_button`) con Editar y Eliminar; la única opción extra es "Restaurar original", en lo editado solo por un día. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
      - sin selector "¿Qué quieres hacer?" ni selectores de una sola opción;
      - los campos opcionales solo aparecen con su casilla marcada. No usar `st.form` para eso: dentro de uno, marcar la casilla no muestra sus campos.
    - ✅ **A5 — pestaña Día**:
@@ -346,7 +346,7 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
      - lo editado solo por un día se guarda en la tabla `editados` con el id del original, se marca como «editada hoy» («editado hoy» en eventos) y su «⋯» incluye **Restaurar original**. «Volver a armar» no lo toca;
      - una pausa agregada a un día se escribe como tarea de descanso, igual que en A3 (id `pausa-fija-…`);
      - **tests**: al reemplazar las tablas de la pestaña Día por filas, en 10 aserciones existentes (8 que leían las tablas y 2 que leían todos los menús «⋯» de la página) **solo cambió de dónde leen los tests, no los valores esperados**. Los helpers que llenan formularios se adaptaron para abrir el diálogo.
-   - ⬜ **A6** (siguiente): las tareas frecuentes opcionales aparecen como sugerencias del día, que se agregan ajustando la hora. Reemplaza al botón temporal "Agregar al día".
+   - ✅ **A6**: las tareas frecuentes **opcionales** aparecen como sugerencias del día (las que no tienen días, todos los días), ordenadas por prioridad, **5 como máximo** y un "Ver todas" si hay más. Al agregar una se ajusta la duración y se elige entre "Que el planificador elija la hora" y "Elegir yo la hora"; la hora elegida se rechaza si choca o rompe el tope. Lo agregado lleva el id `sugerida-<id>`. Las demás tareas frecuentes se agregan con "Agregar tarea → Partir de una tarea frecuente". El botón temporal "Agregar al día" ya no existe.
 5. **Etapa B — días guardados y calendario**:
    - **B1 — días guardados**:
      - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver;

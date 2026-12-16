@@ -20,6 +20,9 @@ from planificador.modelos import Dia
 
 TAREAS = "dia_tareas"
 EVENTOS = "dia_eventos"
+SUGERENCIAS = "dia_sugerencias"
+MAX_SUGERENCIAS = 5
+HORARIOS = ["Que el planificador elija la hora", "Elegir yo la hora"]
 RESTAURAR = "Restaurar original"
 SOLO = "Solo este día"
 TODOS = "Todos los días"
@@ -349,6 +352,85 @@ def _mostrar_dialogo(dia: Dia, seccion: str, filas: dict[str, dict[str, Any]]) -
         comun.dialogo("Editar tarea", lambda: _editar_tarea(dia, id_, n))
     else:
         comun.dialogo("Editar evento", lambda: _formulario_de_evento(dia, fila, n))
+
+
+# --- Sugerencias -------------------------------------------------------------
+
+
+def _formulario_de_sugerencia(tarea: TareaFrecuente, n: int) -> None:
+    p = f"dia_sugerencia_{n}"
+    inicial = tarea.duracion * comun.HORAS_POR_FRANJA
+    horas = st.number_input(
+        "Duración (horas)", 0.5, max(24.0, inicial), inicial, 0.5, key=f"{p}_horas",
+        help="Con el tope, una tarea de más de 3 h no se puede programar.",
+    )
+    horario = st.radio("Horario", HORARIOS, key=f"{p}_horario")
+    hora = None
+    if horario == HORARIOS[1]:
+        hora = st.time_input(
+            "A las", tarea.desde or time(18), step=comun.MEDIA_HORA, key=f"{p}_a_las"
+        )
+    if _botones(p, "Guardar"):
+        comun.aplicar_y_cerrar(
+            lambda: _aplicar(vista.agregar_sugerencia(estado.datos, tarea, horas, hora))
+        )
+
+
+def _resumen_de_sugerencia(tarea: TareaFrecuente) -> str:
+    partes = [f"{tarea.duracion * comun.HORAS_POR_FRANJA:g} h", f"prioridad {tarea.prioridad}"]
+    if tarea.desde and tarea.hasta:
+        partes.append(f"entre {tarea.desde:%H:%M} y {tarea.hasta:%H:%M}")
+    if tarea.hora_plazo:
+        partes.append(f"vence a las {tarea.hora_plazo:%H:%M}")
+    return " · ".join(partes)
+
+
+def _alternar_sugerencias() -> None:
+    estado.ver_todas_las_sugerencias = not estado.get("ver_todas_las_sugerencias", False)
+
+
+def seccion_sugerencias() -> None:
+    """Las tareas frecuentes opcionales que se pueden agregar a este día."""
+    fecha = _fecha()
+    try:
+        almacen = Almacen()
+        hechas: set[str] = set()
+        if estado.origen == comun.MI_DIA:
+            hechas = {h.id_tarea for h in almacen.hechas(fecha)}
+        disponibles = rutina.sugerencias(
+            almacen.listar(TareaFrecuente), fecha, estado.datos, hechas
+        )
+    except comun.ERRORES:
+        return  # sin base no hay sugerencias; el resto del día sigue funcionando
+
+    abierta, _, id_, n = estado.get("dialogo") or (None, None, None, 0)
+    if abierta == SUGERENCIAS:
+        elegida = next((t for t in disponibles if t.id == id_), None)
+        if elegida is None:
+            comun.cerrar_dialogo()
+        else:
+            comun.dialogo(
+                f"Agregar «{elegida.nombre}»", lambda: _formulario_de_sugerencia(elegida, n)
+            )
+    if not disponibles:
+        return
+
+    st.subheader("Sugerencias")
+    todas = estado.get("ver_todas_las_sugerencias", False)
+    for tarea in disponibles if todas else disponibles[:MAX_SUGERENCIAS]:
+        with st.container(border=True):
+            nombre, resumen, boton = st.columns([3, 7, 2], vertical_alignment="center")
+            nombre.markdown(f"**{tarea.nombre}**")
+            resumen.write(_resumen_de_sugerencia(tarea))
+            boton.button(
+                "Agregar", key=f"sugerencia_{tarea.id}",
+                on_click=comun.abrir_dialogo, args=(SUGERENCIAS, "Agregar", tarea.id),
+            )
+    if len(disponibles) > MAX_SUGERENCIAS:
+        st.button(
+            "Ver menos" if todas else f"Ver todas ({len(disponibles)})",
+            key="ver_sugerencias", type="tertiary", on_click=_alternar_sugerencias,
+        )
 
 
 # --- Filas -------------------------------------------------------------------

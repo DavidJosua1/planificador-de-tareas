@@ -4,7 +4,7 @@ El resultado es el mismo diccionario que se lee de `datos/ejemplos`: lo valida
 `Dia` y de ahí en adelante nadie distingue si salió de un JSON o de la base.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from datetime import date, datetime, time
 from typing import Any
 
@@ -55,6 +55,8 @@ _PREFIJO_EVENTO = "clase-"
 _CATEGORIA_DESCANSO = "descanso"
 # Los eventos de tipo pausa agregados a un día, que no vienen de uno semanal.
 PREFIJO_PAUSA = "pausa-fija-"
+# Lo agregado desde una sugerencia: su id dice de qué tarea frecuente salió.
+PREFIJO_SUGERENCIA = "sugerida-"
 
 
 def _evento(evento: EventoSemanal) -> Datos:
@@ -99,7 +101,7 @@ def _pausa(evento: Datos, num_franjas: int) -> Datos | None:
 def es_de_hora_fija(tarea: Datos) -> bool:
     ventanas = tarea.get("ventanas") or []
     return (
-        tarea["id"].startswith("recurrente-")
+        tarea["id"].startswith(("recurrente-", PREFIJO_SUGERENCIA))
         and bool(tarea.get("obligatoria"))
         and bool(tarea.get("plazo_duro"))
         and len(ventanas) == 1
@@ -123,6 +125,35 @@ def origen_guardado(id_: str) -> tuple[type[TareaFrecuente] | type[EventoSemanal
         if id_.startswith(prefijo) and numero.isascii() and numero.isdigit():
             return tipo, int(numero)
     return None
+
+
+def id_de_sugerencia(frecuente: TareaFrecuente) -> str:
+    """El id con el que esta tarea frecuente entra a un día desde las sugerencias."""
+    return f"{PREFIJO_SUGERENCIA}{frecuente.id}"
+
+
+def sugerencias(
+    frecuentes: Iterable[TareaFrecuente],
+    fecha: date,
+    datos: Datos,
+    hechas: Collection[str] = (),
+) -> list[TareaFrecuente]:
+    """Las opcionales que se pueden sugerir para ese día, de mayor a menor prioridad.
+
+    Sin días de la semana se sugieren todos los días. No aparecen las que ya están en
+    el día ni las que se marcaron como hechas esa fecha.
+    """
+    # Lo agregado a mano lleva un sufijo "~..." detrás del id.
+    usadas = {i.split("~")[0] for i in [*(t["id"] for t in datos.get("tareas", [])), *hechas]}
+    disponibles = [
+        f
+        for f in frecuentes
+        if f.activa
+        and f.horario == "opcional"
+        and (not f.dias_semana or fecha.weekday() in f.dias_semana)
+        and id_de_sugerencia(f) not in usadas
+    ]
+    return sorted(disponibles, key=lambda f: (-f.prioridad, f.nombre.casefold(), f.id or 0))
 
 
 def separar_pausas(dia: Dia, plan: Plan) -> tuple[Dia, Plan]:
@@ -245,11 +276,11 @@ def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
     de_pausas = {f for p in [*pausas, *pausas_propias] for f in range(*p["ventanas"][0])}
     de_fijas: set[int] = set()  # franjas de trabajo de las fijas ya aceptadas
     tomadas = de_eventos | de_pausas
-    for editada in tareas_editadas.values():  # su hora no se la quita una guardada
-        if es_de_hora_fija(editada):
-            franjas = set(range(*editada["ventanas"][0]))
+    for propia in tareas_propias:  # su hora no se la quita una fija guardada
+        if not es_pausa(propia) and es_de_hora_fija(propia):
+            franjas = set(range(*propia["ventanas"][0]))
             tomadas |= franjas
-            if editada.get("categoria") not in conf.categorias_descanso:
+            if propia.get("categoria") not in conf.categorias_descanso:
                 de_fijas |= franjas
     tareas = []
     for frecuente in almacen.listar(TareaFrecuente):

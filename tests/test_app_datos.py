@@ -182,7 +182,7 @@ def test_eliminar_una_tarea_pide_confirmacion_y_dice_que_afecta() -> None:
 
 def test_agregar_una_tarea_opcional_al_dia_abierto() -> None:
     frecuente()
-    app = pulsar(abrir(), "Agregar al día")
+    app = pulsar(pulsar(abrir(), "Agregar"), "Guardar")
     ultima = app.session_state["datos"]["tareas"][-1]
     assert (ultima["nombre"], ultima["duracion"]) == ("Leer paper", 3)
 
@@ -430,7 +430,7 @@ def test_volver_a_armar_trae_lo_quitado_y_conserva_lo_agregado() -> None:
 
 def test_una_plantilla_agregada_a_mi_dia_se_guarda() -> None:
     frecuente()
-    pulsar(abrir_mi_dia(abrir()), "Agregar al día")
+    pulsar(pulsar(abrir_mi_dia(abrir()), "Agregar"), "Guardar")
     assert nombres(abrir_mi_dia(abrir())) == ["Leer paper"]
 
 
