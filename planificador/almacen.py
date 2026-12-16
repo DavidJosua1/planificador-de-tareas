@@ -174,7 +174,9 @@ _MIGRACION_V3 = (
 )
 
 # Lo que se cambió a mano en una fecha: lo agregado (con sus datos, en el formato
-# de los JSON) y lo guardado que se quitó solo de ese día.
+# de los JSON), lo guardado que se quitó solo de ese día y lo guardado que se
+# editó solo para ese día. Un editado conserva el id del original, al que
+# reemplaza, y puede cambiar de tipo (un evento que pasa a ser pausa es una tarea).
 _ESQUEMA_A_MANO = """
 BEGIN;
 CREATE TABLE IF NOT EXISTS agregados (
@@ -189,6 +191,13 @@ CREATE TABLE IF NOT EXISTS quitados (
     tipo  TEXT NOT NULL CHECK (tipo IN ('tareas', 'eventos')),
     id    TEXT NOT NULL,
     PRIMARY KEY (fecha, tipo, id)
+);
+CREATE TABLE IF NOT EXISTS editados (
+    fecha TEXT NOT NULL,
+    id    TEXT NOT NULL,
+    tipo  TEXT NOT NULL CHECK (tipo IN ('tareas', 'eventos')),
+    datos TEXT NOT NULL,
+    PRIMARY KEY (fecha, id)
 );
 COMMIT;
 """
@@ -490,47 +499,80 @@ class Almacen:
             resultado[fila["tipo"]].add(fila["id"])
         return resultado
 
+    def editados(self, fecha: date) -> dict[str, tuple[str, dict[str, Any]]]:
+        """Lo guardado que se editó solo para esa fecha: id -> (tipo, datos)."""
+        filas = self._leer(
+            "SELECT id, tipo, datos FROM editados WHERE fecha = ? ORDER BY rowid",
+            (fecha.isoformat(),),
+        )
+        return {f["id"]: (f["tipo"], json.loads(f["datos"])) for f in filas}
+
+    def restaurar_original(self, fecha: date, id_: str) -> bool:
+        """Descarta la edición de esa fecha. Devuelve False si no había ninguna."""
+        with self._transaccion() as conexion:
+            cursor = conexion.execute(
+                "DELETE FROM editados WHERE fecha = ? AND id = ?", (fecha.isoformat(), id_)
+            )
+            return cursor.rowcount > 0
+
+    def eliminar_en_todos_los_dias(self, tipo: type[Guardable], id: int, id_en_el_dia: str) -> None:
+        """Borra el elemento guardado y sus versiones editadas, de todas las fechas."""
+        with self._transaccion() as conexion:
+            conexion.execute(f"DELETE FROM {_TABLAS[tipo]} WHERE id = ?", (id,))
+            conexion.execute("DELETE FROM editados WHERE id = ?", (id_en_el_dia,))
+
     def registrar_cambios(
         self, fecha: date, antes: dict[str, Any], despues: dict[str, Any]
     ) -> None:
         """Guarda la diferencia entre dos versiones del día que el usuario editó.
 
         Lo nuevo queda como agregado a mano, con un id que no puede repetirse. Lo que
-        desaparece se borra si era agregado a mano y se anota como quitado si no.
+        desaparece se borra si era agregado a mano y se anota como quitado si no. Lo
+        que cambia se actualiza si era agregado a mano; si venía de lo guardado, queda
+        como editado solo para esa fecha. Un elemento se reconoce por su id aunque
+        pase de evento a pausa o al revés.
         """
         dia = fecha.isoformat()
+
+        def por_id(datos: dict[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+            return {e["id"]: (t, e) for t in TIPOS_DEL_DIA for e in datos.get(t, [])}
+
+        viejos, nuevos = por_id(antes), por_id(despues)
         with self._transaccion() as conexion:
-            for tipo in TIPOS_DEL_DIA:
-                viejos = {e["id"]: e for e in antes.get(tipo, [])}
-                nuevos = {e["id"]: e for e in despues.get(tipo, [])}
-                a_mano = {
-                    fila["id"]
-                    for fila in conexion.execute(
-                        "SELECT id FROM agregados WHERE fecha = ? AND tipo = ?", (dia, tipo)
+            a_mano = {
+                fila["id"]
+                for fila in conexion.execute("SELECT id FROM agregados WHERE fecha = ?", (dia,))
+            }
+            for id_, (tipo, elemento) in nuevos.items():
+                texto = json.dumps(elemento)
+                if id_ not in viejos:
+                    propio = f"{id_}~{uuid.uuid4().hex[:8]}"
+                    conexion.execute(
+                        "INSERT INTO agregados VALUES (?, ?, ?, ?)",
+                        (dia, tipo, propio, json.dumps({**elemento, "id": propio})),
                     )
-                }
-                for id_, elemento in nuevos.items():
-                    if id_ not in viejos:
-                        propio = f"{id_}~{uuid.uuid4().hex[:8]}"
-                        conexion.execute(
-                            "INSERT INTO agregados VALUES (?, ?, ?, ?)",
-                            (dia, tipo, propio, json.dumps({**elemento, "id": propio})),
-                        )
-                    elif id_ in a_mano and elemento != viejos[id_]:
-                        conexion.execute(
-                            "UPDATE agregados SET datos = ? WHERE fecha = ? AND tipo = ? AND id = ?",
-                            (json.dumps(elemento), dia, tipo, id_),
-                        )
-                for id_ in viejos.keys() - nuevos.keys():
-                    if id_ in a_mano:
-                        conexion.execute(
-                            "DELETE FROM agregados WHERE fecha = ? AND tipo = ? AND id = ?",
-                            (dia, tipo, id_),
-                        )
-                    else:
-                        conexion.execute(
-                            "INSERT OR IGNORE INTO quitados VALUES (?, ?, ?)", (dia, tipo, id_)
-                        )
+                elif viejos[id_] == (tipo, elemento):
+                    continue
+                elif id_ in a_mano:
+                    conexion.execute(
+                        "UPDATE agregados SET tipo = ?, datos = ? WHERE fecha = ? AND id = ?",
+                        (tipo, texto, dia, id_),
+                    )
+                else:
+                    conexion.execute(
+                        "INSERT INTO editados VALUES (?, ?, ?, ?) ON CONFLICT (fecha, id) "
+                        "DO UPDATE SET tipo = excluded.tipo, datos = excluded.datos",
+                        (dia, id_, tipo, texto),
+                    )
+            for id_ in viejos.keys() - nuevos.keys():
+                if id_ in a_mano:
+                    conexion.execute("DELETE FROM agregados WHERE fecha = ? AND id = ?", (dia, id_))
+                else:
+                    conexion.execute("DELETE FROM editados WHERE fecha = ? AND id = ?", (dia, id_))
+                    conexion.execute(
+                        "INSERT OR IGNORE INTO quitados VALUES (?, ?, ?)",
+                        (dia, viejos[id_][0], id_),
+                    )
 
     def restaurar_quitados(self, fecha: date) -> None:
         """Vuelve a traer lo guardado que se quitó de esa fecha. No toca lo agregado."""

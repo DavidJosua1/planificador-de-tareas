@@ -37,7 +37,14 @@ from planificador.tiempo import (
     franja_a_horas_decimales,
     hora_a_franja,
 )
-from planificador.validacion import analizar, revisar_referencias
+from planificador.rutina import (
+    PREFIJO_PAUSA,
+    es_de_hora_fija,
+    es_pausa,
+    origen_guardado,
+    pausa_del_dia,
+)
+from planificador.validacion import analizar, detectar_ciclo, revisar_referencias
 
 Datos = dict[str, Any]
 Filas = list[dict[str, Any]]
@@ -216,6 +223,175 @@ def quitar_tarea(datos: Datos, id_tarea: str) -> Datos:
 def quitar_evento(datos: Datos, id_evento: str) -> Datos:
     """Copia sin el evento."""
     return {**datos, "eventos": [e for e in datos.get("eventos", []) if e["id"] != id_evento]}
+
+
+def valores_de_tarea(datos: Datos, id_tarea: str) -> dict[str, Any]:
+    """Los campos de una tarea del día como los pide su formulario.
+
+    `plazo` es (momento, es_duro) y `ventana` es (desde, hasta), o None. Una tarea de
+    horario fijo trae su `hora` y no tiene ni plazo ni ventana que editar.
+    """
+    dia = validar(datos)
+    tarea = next(t for t in dia.tareas if t.id == id_tarea)
+    escrita = next(t for t in datos["tareas"] if t["id"] == id_tarea)
+    inicio_dia = dia.configuracion.inicio_dia
+    valores: dict[str, Any] = {
+        "nombre": tarea.nombre,
+        "horas": _horas(tarea.duracion),
+        "prioridad": tarea.prioridad,
+        "energia": tarea.energia,
+        "categoria": tarea.categoria,
+        "depende_de": list(tarea.depende_de),
+        "obligatoria": tarea.obligatoria,
+        "plazo": None,
+        "ventana": None,
+        "hora": None,
+    }
+    if es_de_hora_fija(tarea.model_dump()):
+        valores["hora"] = franja_a_hora(tarea.ventanas[0][0], inicio_dia)
+        return valores
+    if tarea.plazo is not None:
+        plazo = escrita["plazo"]
+        momento = (
+            datetime.fromisoformat(plazo)
+            if isinstance(plazo, str)
+            else franja_a_fecha_hora(tarea.plazo, dia.fecha, inicio_dia)
+        )
+        valores["plazo"] = (momento, tarea.plazo_duro)
+    if tarea.ventanas:
+        desde, hasta = tarea.ventanas[0]
+        valores["ventana"] = (franja_a_hora(desde, inicio_dia), franja_a_hora(hasta, inicio_dia))
+    return valores
+
+
+def editar_tarea(datos: Datos, id_tarea: str, cambios: Mapping[str, Any]) -> Datos:
+    """Copia de los datos con esos campos de la tarea cambiados.
+
+    `cambios` usa las claves de `valores_de_tarea` y solo trae lo que se tocó: lo demás
+    se conserva tal como estaba escrito, aunque el formulario no sepa representarlo.
+    """
+    tarea = dict(next(t for t in datos["tareas"] if t["id"] == id_tarea))
+    inicio_dia = _inicio_del_dia(datos)
+    if "nombre" in cambios:
+        tarea["nombre"] = cambios["nombre"].strip()
+        if not tarea["nombre"]:
+            raise ValueError("la tarea necesita un nombre")
+    if "horas" in cambios:
+        tarea["duracion"] = round(cambios["horas"] * 60 / MINUTOS_POR_FRANJA)
+    for campo in ("prioridad", "energia", "obligatoria"):
+        if campo in cambios:
+            tarea[campo] = cambios[campo]
+    if "categoria" in cambios:
+        tarea["categoria"] = cambios["categoria"].strip() or "general"
+    if "depende_de" in cambios:
+        tarea["depende_de"] = list(cambios["depende_de"])
+    if "plazo" in cambios:
+        tarea.pop("plazo", None)
+        tarea.pop("plazo_duro", None)
+        if cambios["plazo"] is not None:
+            momento, duro = cambios["plazo"]
+            tarea["plazo"] = momento.isoformat(timespec="minutes")
+            tarea["plazo_duro"] = duro
+    if "ventana" in cambios:
+        tarea.pop("ventanas", None)
+        if cambios["ventana"] is not None:
+            desde = max(0, hora_a_franja(cambios["ventana"][0], inicio_dia, "arriba"))
+            hasta = hora_a_franja(cambios["ventana"][1], inicio_dia, "abajo")
+            if hasta <= desde:
+                raise ValueError("el horario permitido debe terminar después de empezar")
+            tarea["ventanas"] = [[desde, hasta]]
+    valores = valores_de_tarea(datos, id_tarea)
+    if valores["hora"] is not None and {"hora", "horas"} & cambios.keys():
+        desde = hora_a_franja(cambios.get("hora", valores["hora"]), inicio_dia)
+        hasta = desde + tarea["duracion"]
+        configuracion = Configuracion.model_validate(datos.get("configuracion", {}))
+        if desde < 0 or hasta > configuracion.num_franjas:
+            raise ValueError("la tarea no cabe en el día a esa hora")
+        _exigir_libre(datos, id_tarea, desde, hasta)
+        tarea |= {"ventanas": [[desde, hasta]], "plazo": hasta}
+    nuevos = {**datos, "tareas": [tarea if t["id"] == id_tarea else t for t in datos["tareas"]]}
+    ciclo = detectar_ciclo(validar(nuevos).tareas)
+    if ciclo:
+        nombres = {t["id"]: t["nombre"] for t in nuevos["tareas"]}
+        raise ValueError(
+            "las dependencias forman un ciclo: " + " → ".join(nombres[i] for i in ciclo)
+        )
+    return nuevos
+
+
+def _exigir_libre(datos: Datos, id_propio: str | None, desde: int, hasta: int) -> None:
+    """Falla si [desde, hasta) pisa un evento o una pausa del día que no sea `id_propio`."""
+    for evento in eventos_del_dia(datos):
+        if evento["id"] != id_propio and evento["desde"] < hasta and desde < evento["hasta"]:
+            raise ValueError(f"se solapan: a esa hora ya tienes «{evento['nombre']}»")
+
+
+def eventos_del_dia(datos: Datos) -> Filas:
+    """Los eventos y las pausas del día, en orden de hora y con sus franjas."""
+    dia = validar(datos)
+    filas = [
+        {"id": e.id, "nombre": e.nombre, "tipo": "ocupado", "desde": e.inicio, "hasta": e.fin}
+        for e in dia.eventos
+    ]
+    escritas = {t["id"]: t for t in datos.get("tareas", [])}
+    for tarea in dia.tareas:
+        if es_pausa(escritas[tarea.id]) and tarea.ventanas:
+            desde, hasta = tarea.ventanas[0]
+            filas.append(
+                {"id": tarea.id, "nombre": tarea.nombre, "tipo": "pausa",
+                 "desde": desde, "hasta": hasta}
+            )
+    return sorted(filas, key=lambda f: f["desde"])
+
+
+def guardar_evento_del_dia(
+    datos: Datos,
+    id_evento: str | None,
+    nombre: str,
+    inicio: time,
+    fin: time,
+    tipo: str | None,
+) -> Datos:
+    """Copia de los datos con el evento o la pausa creados (sin id) o editados.
+
+    Un evento de tipo pausa se escribe como tarea de descanso (ver `rutina`).
+    """
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("el evento necesita un nombre")
+    if tipo is None:
+        raise ValueError("elige el tipo de evento")
+    inicio_dia = _inicio_del_dia(datos)
+    if hora_a_franja(inicio, inicio_dia) < 0:
+        raise ValueError(f"el día empieza a las {inicio_dia:%H:%M}")
+    if fin <= inicio:
+        raise ValueError("el evento debe terminar después de empezar")
+    desde = hora_a_franja(inicio, inicio_dia)
+    hasta = hora_a_franja(fin, inicio_dia, "arriba")
+    _exigir_libre(datos, id_evento, desde, hasta)
+
+    eventos = [e for e in datos.get("eventos", []) if e["id"] != id_evento]
+    tareas = [t for t in datos.get("tareas", []) if t["id"] != id_evento]
+    ids = _ids(datos, "eventos") | _ids(datos, "tareas")
+    if tipo == "pausa":
+        configuracion = Configuracion.model_validate(datos.get("configuracion", {}))
+        hasta = min(hasta, configuracion.num_franjas)
+        if desde >= hasta:
+            raise ValueError("la pausa queda fuera del día")
+        id_ = id_evento
+        if id_ is None or not (id_.startswith(PREFIJO_PAUSA) or origen_guardado(id_)):
+            id_ = PREFIJO_PAUSA + nuevo_id(
+                nombre, {i.removeprefix(PREFIJO_PAUSA) for i in ids}, respaldo="pausa"
+            )
+        tareas.append(pausa_del_dia(id_, nombre, desde, hasta))
+    else:
+        id_ = id_evento or nuevo_id(nombre, ids, respaldo="evento")
+        eventos.append(
+            {"id": id_, "nombre": nombre, "inicio": f"{inicio:%H:%M}", "fin": f"{fin:%H:%M}"}
+        )
+    nuevos = {**datos, "eventos": eventos, "tareas": tareas}
+    validar(nuevos)
+    return nuevos
 
 
 # --- Lo guardado -------------------------------------------------------------

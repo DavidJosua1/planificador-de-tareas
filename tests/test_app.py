@@ -30,8 +30,16 @@ def indicadores(app: AppTest) -> dict[str, str]:
     return {m.label: m.value for m in app.metric}
 
 
+def filas(app: AppTest, seccion: str) -> list[str]:
+    """Los ids de las filas de la pestaña Día: cada una tiene su menú «⋯»."""
+    prefijo = f"menu_dia_{seccion}_"
+    claves = [m.key or "" for m in app.get("menu_button")]
+    return [c.removeprefix(prefijo) for c in claves if c.startswith(prefijo)]
+
+
 def agregar_tarea(app: AppTest, nombre: str, **valores) -> AppTest:
-    p = f"tarea_{app.session_state['version']}"
+    pulsar(app, "Agregar tarea")
+    p = f"dia_tarea_{app.session_state['dialogo'][3]}"
     app.text_input(key=f"{p}_nombre").set_value(nombre)
     casillas = [campo for campo in valores if campo.startswith("con_")]
     for campo in casillas:  # sus campos solo existen después de marcarlas
@@ -46,22 +54,24 @@ def agregar_tarea(app: AppTest, nombre: str, **valores) -> AppTest:
             app.time_input(key=clave).set_value(valor)
         elif campo == "horas":
             app.number_input(key=clave).set_value(valor)
-    return pulsar(app, "Agregar tarea")
+    return pulsar(app, "Guardar")
 
 
 def agregar_evento(app: AppTest, nombre: str, inicio: time, fin: time) -> AppTest:
-    p = f"evento_{app.session_state['version']}"
+    pulsar(app, "Agregar evento")
+    p = f"dia_evento_{app.session_state['dialogo'][3]}"
     app.text_input(key=f"{p}_nombre").set_value(nombre)
     app.time_input(key=f"{p}_inicio").set_value(inicio)
     app.time_input(key=f"{p}_fin").set_value(fin)
-    return pulsar(app, "Agregar evento")
+    app.selectbox(key=f"{p}_tipo").set_value("ocupado")
+    return pulsar(app, "Guardar")
 
 
 def test_arranca_con_cpsat_y_el_dia_universitario(app: AppTest) -> None:
     assert not app.exception
     assert app.selectbox(key="solver").value == "cpsat"
     assert app.selectbox(key="origen").value == "dia_universitario.json"
-    assert len(tabla(app, "Duración (h)")) == 10
+    assert len(filas(app, "tareas")) == 10
     assert len(app.get("download_button")) == 1
 
 
@@ -91,8 +101,8 @@ def test_flujo_completo_desde_un_dia_vacio(app: AppTest) -> None:
     # Vence a las 07:00 y, con el sesgo, lo normal es que tarde más de una hora.
     agregar_tarea(app, "Informe", con_plazo=True, hora=time(7, 0), duro=True)
     assert not app.exception
-    assert len(tabla(app, "Duración (h)")) == 1
-    assert len(tabla(app, "Evento fijo")) == 1
+    assert len(filas(app, "tareas")) == 1
+    assert len(filas(app, "eventos")) == 1
 
     app.button(key="planificar").click().run()
     assert not app.exception
@@ -122,10 +132,10 @@ def test_un_dia_sin_plan_no_muestra_indicadores(app: AppTest) -> None:
 def test_los_errores_del_formulario_no_cambian_el_dia(app: AppTest) -> None:
     agregar_evento(app, "Choca", time(9, 0), time(11, 0))
     assert "se solapan" in app.error[0].value
-    assert len(tabla(app, "Evento fijo")) == 3
+    assert len(filas(app, "eventos")) == 3
     agregar_tarea(app, "")
     assert any("necesita un nombre" in e.value for e in app.error)
-    assert len(tabla(app, "Duración (h)")) == 10
+    assert len(filas(app, "tareas")) == 10
 
 
 def test_dos_clics_en_planificar_dan_el_mismo_plan(app: AppTest) -> None:
@@ -153,11 +163,10 @@ def test_apagar_el_modo_reproducible_descarta_el_plan(app: AppTest) -> None:
 def test_quitar_una_tarea_descarta_el_plan_anterior(app: AppTest) -> None:
     app.button(key="planificar").click().run()
     assert tabla(app, "Probabilidad") is not None
-    version = app.session_state["version"]
-    app.selectbox(key=f"quitar_tarea_{version}").set_value("ordenar").run()
-    app.button(key="boton_quitar_tarea").click().run()
+    menu = next(m for m in app.get("menu_button") if m.key == "menu_dia_tareas_ordenar")
+    pulsar(menu.click("Eliminar").run(), "Eliminar")
     assert not app.exception
-    assert len(tabla(app, "Duración (h)")) == 9
+    assert len(filas(app, "tareas")) == 9
     assert tabla(app, "Probabilidad") is None
 
 

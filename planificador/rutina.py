@@ -53,6 +53,8 @@ def _tarea(recurrente: TareaFrecuente, fecha: date) -> Datos:
 # porque lo quitado de un día está anotado con este id.
 _PREFIJO_EVENTO = "clase-"
 _CATEGORIA_DESCANSO = "descanso"
+# Los eventos de tipo pausa agregados a un día, que no vienen de uno semanal.
+PREFIJO_PAUSA = "pausa-fija-"
 
 
 def _evento(evento: EventoSemanal) -> Datos:
@@ -61,6 +63,23 @@ def _evento(evento: EventoSemanal) -> Datos:
         "nombre": evento.nombre,
         "inicio": f"{evento.inicio:%H:%M}",
         "fin": f"{evento.fin:%H:%M}",
+    }
+
+
+def pausa_del_dia(id_: str, nombre: str, desde: int, hasta: int) -> Datos:
+    """La tarea de descanso, clavada en [desde, hasta), que representa una pausa."""
+    return {
+        "id": id_,
+        "nombre": nombre,
+        "duracion": hasta - desde,
+        "prioridad": 3,
+        "energia": "baja",
+        "categoria": _CATEGORIA_DESCANSO,
+        "obligatoria": True,
+        "ventanas": [[desde, hasta]],
+        # Sin plazo, EDF la dejaría para el final y otra tarea le quitaría la hora.
+        "plazo": hasta,
+        "plazo_duro": True,
     }
 
 
@@ -74,22 +93,10 @@ def _pausa(evento: Datos, num_franjas: int) -> Datos | None:
     fin = min(franjas.stop, num_franjas)
     if franjas.start >= fin:
         return None
-    return {
-        "id": evento["id"],
-        "nombre": evento["nombre"],
-        "duracion": fin - franjas.start,
-        "prioridad": 3,
-        "energia": "baja",
-        "categoria": _CATEGORIA_DESCANSO,
-        "obligatoria": True,
-        "ventanas": [[franjas.start, fin]],
-        # Sin plazo, EDF la dejaría para el final y otra tarea le quitaría la hora.
-        "plazo": fin,
-        "plazo_duro": True,
-    }
+    return pausa_del_dia(evento["id"], evento["nombre"], franjas.start, fin)
 
 
-def _es_de_hora_fija(tarea: Datos) -> bool:
+def es_de_hora_fija(tarea: Datos) -> bool:
     ventanas = tarea.get("ventanas") or []
     return (
         tarea["id"].startswith("recurrente-")
@@ -104,9 +111,18 @@ def _es_de_hora_fija(tarea: Datos) -> bool:
 def es_pausa(tarea: Datos) -> bool:
     """Si esta tarea del día es en realidad un evento fijo de tipo pausa."""
     return (
-        tarea["id"].startswith(_PREFIJO_EVENTO)
+        tarea["id"].startswith((_PREFIJO_EVENTO, PREFIJO_PAUSA))
         and tarea.get("categoria") == _CATEGORIA_DESCANSO
     )
+
+
+def origen_guardado(id_: str) -> tuple[type[TareaFrecuente] | type[EventoSemanal], int] | None:
+    """De qué tarea frecuente o evento fijo sale este id del día, o None."""
+    for prefijo, tipo in (("recurrente-", TareaFrecuente), (_PREFIJO_EVENTO, EventoSemanal)):
+        numero = id_.removeprefix(prefijo)
+        if id_.startswith(prefijo) and numero.isascii() and numero.isdigit():
+            return tipo, int(numero)
+    return None
 
 
 def separar_pausas(dia: Dia, plan: Plan) -> tuple[Dia, Plan]:
@@ -128,7 +144,7 @@ def separar_pausas(dia: Dia, plan: Plan) -> tuple[Dia, Plan]:
     ]
     tareas = [
         t.model_copy(update={"plazo": None, "plazo_duro": False})
-        if _es_de_hora_fija(t.model_dump())
+        if es_de_hora_fija(t.model_dump())
         else t
         for t in dia.tareas
         if t.id not in ids
@@ -175,16 +191,29 @@ def _cabe(tarea: Datos, ocupadas: set[int]) -> bool:
 
 
 def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
-    """El día de `fecha` y los choques entre lo agregado a mano y lo guardado.
+    """El día de `fecha` y los choques entre lo cambiado a mano y lo guardado.
 
     Incluye las recurrentes activas y los eventos fijos vigentes que tocan esa fecha, menos
-    lo que se quitó de ese día, más lo agregado a mano. Lo agregado a mano nunca se
-    descarta: si un evento suyo se solapa con uno guardado, ese día manda el suyo.
+    lo que se quitó de ese día, más lo agregado a mano. Lo editado solo para esa fecha
+    reemplaza a su original. Lo agregado o editado a mano nunca se descarta: si un
+    evento o una pausa suya se solapa con un evento guardado, ese día manda lo suyo.
     """
     dia_semana = fecha.weekday()
     a_mano = almacen.agregados(fecha)
+    editados = almacen.editados(fecha)
     quitados = almacen.quitados(fecha)
     avisos: list[str] = []
+
+    eventos_propios = [
+        *a_mano["eventos"], *(d for t, d in editados.values() if t == "eventos")
+    ]
+    tareas_editadas = {i: d for i, (t, d) in editados.items() if t == "tareas"}
+    tareas_propias = [*a_mano["tareas"], *tareas_editadas.values()]
+    pausas_propias = [t for t in tareas_propias if es_pausa(t)]
+    ocupan = [
+        *((e["nombre"], set(_franjas(e))) for e in eventos_propios),
+        *((p["nombre"], set(range(*p["ventanas"][0]))) for p in pausas_propias),
+    ]
 
     semanales = [e for e in almacen.listar(EventoSemanal) if e.vigente_en(fecha)]
     num_franjas = Configuracion().num_franjas
@@ -192,16 +221,15 @@ def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
     pausas = []
     for semanal in semanales:
         evento = _evento(semanal)
-        if evento["id"] in quitados["eventos"] | quitados["tareas"]:
+        if evento["id"] in editados or evento["id"] in quitados["eventos"] | quitados["tareas"]:
             continue
         choque = next(
-            (m for m in a_mano["eventos"] if set(_franjas(m)) & set(_franjas(evento))),
-            None,
+            (nombre for nombre, franjas in ocupan if franjas & set(_franjas(evento))), None
         )
         if choque is not None:
             avisos.append(
                 f"«{evento['nombre']}» no aparece este día porque choca con "
-                f"«{choque['nombre']}», que agregaste a mano."
+                f"«{choque}», que pusiste a mano."
             )
             continue
         pausa = _pausa(evento, num_franjas) if semanal.tipo == "pausa" else None
@@ -209,14 +237,20 @@ def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
             eventos.append(evento)
         else:
             pausas.append(pausa)
-    eventos += a_mano["eventos"]
+    eventos += eventos_propios
     eventos.sort(key=lambda e: _franjas(e).start)
 
     conf = Configuracion()
     de_eventos = {f for e in eventos for f in _franjas(e)}
-    de_pausas = {f for p in pausas for f in range(*p["ventanas"][0])}
+    de_pausas = {f for p in [*pausas, *pausas_propias] for f in range(*p["ventanas"][0])}
     de_fijas: set[int] = set()  # franjas de trabajo de las fijas ya aceptadas
     tomadas = de_eventos | de_pausas
+    for editada in tareas_editadas.values():  # su hora no se la quita una guardada
+        if es_de_hora_fija(editada):
+            franjas = set(range(*editada["ventanas"][0]))
+            tomadas |= franjas
+            if editada.get("categoria") not in conf.categorias_descanso:
+                de_fijas |= franjas
     tareas = []
     for frecuente in almacen.listar(TareaFrecuente):
         if not frecuente.activa or frecuente.horario == "opcional":
@@ -224,7 +258,7 @@ def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
         if dia_semana not in frecuente.dias_semana:
             continue
         tarea = _tarea(frecuente, fecha)
-        if tarea["id"] in quitados["tareas"]:
+        if tarea["id"] in editados or tarea["id"] in quitados["tareas"]:
             continue
         if frecuente.horario == "fijo":
             franjas = set(range(*tarea["ventanas"][0]))
@@ -245,13 +279,12 @@ def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
             if es_trabajo:
                 de_fijas |= franjas
         tareas.append(tarea)
-    tareas += [*a_mano["tareas"], *pausas]
-    ocupadas = {f for e in eventos for f in _franjas(e)}
-    ocupadas |= de_pausas
-    for tarea in a_mano["tareas"]:
-        if not _cabe(tarea, ocupadas):
+    tareas += [*tareas_propias, *pausas]
+    ocupadas = de_eventos | de_pausas
+    for tarea in tareas_propias:
+        if not es_pausa(tarea) and not _cabe(tarea, ocupadas):
             avisos.append(
-                f"«{tarea['nombre']}», que agregaste a mano, choca con tus eventos: "
+                f"«{tarea['nombre']}», que pusiste a mano, choca con tus eventos: "
                 "en su horario no queda tiempo libre suficiente."
             )
 

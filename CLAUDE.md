@@ -91,7 +91,7 @@ planificador/
 │   │   └── mochila.py          # selección de tareas con programación dinámica
 │   ├── riesgo.py               # simulación de Monte Carlo
 │   ├── aprendizaje.py          # corrección de duraciones por categoría
-│   ├── almacen.py              # persistencia en SQLite: tareas frecuentes, eventos fijos, hechas
+│   ├── almacen.py              # persistencia en SQLite: tareas frecuentes, eventos fijos, hechas y cambios por fecha
 │   ├── rutina.py               # arma el día de una fecha con lo guardado y lo agregado a mano
 │   ├── replanificacion.py      # replanificación estable con AddHint
 │   ├── metricas.py             # métricas de calidad del plan
@@ -110,6 +110,7 @@ planificador/
 ├── .streamlit/config.toml      # sin telemetría ni pregunta de correo
 ├── assets/styles.css           # estilos de la interfaz que el tema no cubre
 ├── app.py                      # interfaz Streamlit: solo widgets y estado
+├── interfaz_dia.py             # pestaña Día: filas, diálogos y alcance (solo hoy o todos los días)
 └── interfaz_datos.py           # pestañas de tareas frecuentes, eventos fijos e historial
 ```
 
@@ -320,7 +321,7 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 1. ✅ Paso 1: `almacen.py`.
 2. ✅ Paso 2: `rutina.py`.
 3. ✅ Paso 3: primera versión de las pestañas y de "Mi día".
-4. **Etapa A — usabilidad** (A1 a A4 completos; **lo siguiente es A5**):
+4. **Etapa A — usabilidad** (A1 a A5 completos; **lo siguiente es A6**):
    - ✅ **A1**: esquema nuevo de la base, con migraciones que conservan lo guardado y dejan antes una copia (`.bak`).
    - ✅ **A2**: **lo agregado a mano nunca se borra** al rearmar el día, cambiar de fecha o de origen ni reiniciar la app: se guarda por fecha. En un choque con lo guardado, ese día gana lo agregado a mano, y se avisa. Solo se guarda lo de "Mi día".
    - ✅ **A3**: **Eventos fijos**, en uno o varios días de la semana, con vigencia (desde/hasta) opcional y un `Tipo` obligatorio: *Ocupado* (clase, trabajo, cita) o *Pausa* (almuerzo, descanso). Como los eventos cuentan como trabajo para el tope, uno de pausa llega al solver como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers; en el riesgo y en el gráfico se trata como evento fijo, sin simularle la duración.
@@ -334,20 +335,26 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
      - cada fila tiene un menú "⋯" (`st.menu_button`) solo con Editar y Eliminar. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
      - sin selector "¿Qué quieres hacer?" ni selectores de una sola opción;
      - los campos opcionales solo aparecen con su casilla marcada. No usar `st.form` para eso: dentro de uno, marcar la casilla no muestra sus campos.
-   - ⬜ **A5 — pestaña Día** (siguiente):
+   - ✅ **A5 — pestaña Día**:
      - botones "Agregar tarea" y "Agregar evento" que abren una ventana emergente, sin formularios desplegados por defecto, igual que en Eventos fijos y Tareas frecuentes;
      - cada tarea y cada evento del día con su "⋯" (Editar y Eliminar), sin el selector "Tarea a quitar";
      - en "Agregar tarea", poder partir de una tarea frecuente;
      - los eventos agregados al día también llevan `Tipo` (Ocupado/Pausa);
      - los campos opcionales (horario, plazo) solo aparecen con su casilla marcada;
-     - mismos textos y mismo orden que en las otras pestañas, para que todo se sienta igual.
-   - ⬜ **A6**: las tareas frecuentes opcionales aparecen como sugerencias del día, que se agregan ajustando la hora. Reemplaza al botón temporal "Agregar al día".
+     - mismos textos y mismo orden que en las otras pestañas, para que todo se sienta igual;
+     - como en Google Calendar, editar o eliminar desde «Mi día» algo que viene de lo guardado pregunta **«Solo este día»** o **«Todos los días»**. «Todos los días» modifica la tarea frecuente o el evento fijo original y descarta la edición de esa fecha, si la había. Eliminar en «Todos los días» borra también sus versiones editadas en las demás fechas;
+     - lo editado solo por un día se guarda en la tabla `editados` con el id del original, se marca como «editada hoy» («editado hoy» en eventos) y su «⋯» incluye **Restaurar original**. «Volver a armar» no lo toca;
+     - una pausa agregada a un día se escribe como tarea de descanso, igual que en A3 (id `pausa-fija-…`);
+     - **tests**: al reemplazar las tablas de la pestaña Día por filas, en 10 aserciones existentes (8 que leían las tablas y 2 que leían todos los menús «⋯» de la página) **solo cambió de dónde leen los tests, no los valores esperados**. Los helpers que llenan formularios se adaptaron para abrir el diálogo.
+   - ⬜ **A6** (siguiente): las tareas frecuentes opcionales aparecen como sugerencias del día, que se agregan ajustando la hora. Reemplaza al botón temporal "Agregar al día".
 5. **Etapa B — días guardados y calendario**:
-   - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver;
-   - vista semanal con eventos fijos, tareas frecuentes y planes. Se hace con **Altair** (decidido por el usuario), sin dependencias nuevas.
-6. **Etapa C — exportar a Google Calendar**: archivo `.ics` de un día o una semana, con recordatorios, escrito con la biblioteca estándar. Antes de construir la interfaz se comprueba con una importación real si Google respeta los `VALARM` (su documentación no lo dice). La sincronización por API queda fuera.
-7. **Paso 4**: "Marcar como hecha".
-8. **Paso 5**: conexión con `aprendizaje.py`.
+   - **B1 — días guardados**:
+     - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver;
+     - editar un plan ya resuelto: mover una tarea a otra hora o quitarla. La tarea movida queda **fijada (📌)**, el resto del día se replanifica alrededor con `replanificacion.py` y el resultado se guarda.
+   - **B2 — vista semanal** con eventos fijos, tareas frecuentes y planes. Se hace con **Altair** (decidido por el usuario), sin dependencias nuevas.
+6. **Paso 4**: "Marcar como hecha". Se debe poder usar desde la vista del día y desde la vista semanal de B2.
+7. **Paso 5**: conexión con `aprendizaje.py`.
+8. **Etapa C — exportar a Google Calendar**: archivo `.ics` de un día o una semana, con recordatorios, escrito con la biblioteca estándar. Antes de construir la interfaz se comprueba con una importación real si Google respeta los `VALARM` (su documentación no lo dice). La sincronización por API queda fuera.
 
 **Alcance y decisiones**
 

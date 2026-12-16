@@ -6,13 +6,14 @@ Aquí solo hay widgets y estado de la sesión; lo que se muestra se arma en
 
 import json
 from collections.abc import Callable
-from datetime import date, datetime, time, timedelta
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 import interfaz_datos
+import interfaz_dia
 from planificador import presentacion as vista
 from planificador import rutina
 from planificador.almacen import Almacen
@@ -35,7 +36,6 @@ ESTILOS = RAIZ / "assets" / "styles.css"  # solo lo que el tema no cubre
 EJEMPLO_INICIAL = "dia_universitario.json"
 DIA_NUEVO = "Día nuevo (vacío)"
 MI_DIA = interfaz_datos.MI_DIA
-MEDIA_HORA = timedelta(minutes=30)
 ROJO = "background-color: rgba(220, 60, 61, 0.20)"
 AMARILLO = "background-color: rgba(251, 179, 21, 0.28)"
 
@@ -57,7 +57,7 @@ def cargar(origen: str, fecha: date | None = None) -> None:
     else:
         estado.datos = json.loads((EJEMPLOS / origen).read_text(encoding="utf-8"))
     estado.version = estado.get("version", 0) + 1  # reinicia los widgets del día
-    for clave in ("resultado", "comparacion", "error_tarea", "error_evento"):
+    for clave in ("resultado", "comparacion", "dialogo"):
         estado.pop(clave, None)
 
 
@@ -101,168 +101,6 @@ def al_rearmar() -> None:
         Almacen().restaurar_quitados(date.fromisoformat(estado.datos["fecha"]))
     except interfaz_datos.ERRORES as fallo:
         estado.error_mi_dia = vista.mensaje_de_error(fallo)
-
-
-def modificar(cambio: Callable[[], dict], error: str) -> None:
-    """Aplica un cambio al día; si no es válido, guarda el mensaje."""
-    try:
-        interfaz_datos.cambiar_dia(cambio())
-    except interfaz_datos.ERRORES as fallo:
-        estado[error] = str(fallo)
-    else:
-        estado.pop(error, None)
-        estado.version += 1  # formularios en blanco
-
-
-def al_agregar_tarea(p: str) -> None:
-    def cambio() -> dict:
-        plazo = ventana = None
-        if estado[f"{p}_con_plazo"]:
-            plazo = datetime.combine(estado[f"{p}_fecha"], estado[f"{p}_hora"])
-        if estado[f"{p}_con_ventana"]:
-            ventana = (estado[f"{p}_desde"], estado[f"{p}_hasta"])
-        return vista.agregar_tarea(
-            estado.datos,
-            estado[f"{p}_nombre"],
-            estado[f"{p}_horas"],
-            prioridad=estado[f"{p}_prioridad"],
-            energia=estado[f"{p}_energia"],
-            categoria=estado[f"{p}_categoria"],
-            plazo=plazo,
-            plazo_duro=bool(plazo) and estado[f"{p}_duro"],
-            obligatoria=estado[f"{p}_obligatoria"],
-            depende_de=estado.get(f"{p}_depende", []),
-            ventana=ventana,
-        )
-
-    modificar(cambio, "error_tarea")
-
-
-def al_agregar_evento(p: str) -> None:
-    modificar(
-        lambda: vista.agregar_evento(
-            estado.datos, estado[f"{p}_nombre"], estado[f"{p}_inicio"], estado[f"{p}_fin"]
-        ),
-        "error_evento",
-    )
-
-
-def quitar_evento_o_descanso(datos: dict, id_evento: str) -> dict:
-    """Un evento que cuenta como descanso está guardado en el día como tarea."""
-    if any(t["id"] == id_evento and rutina.es_pausa(t) for t in datos.get("tareas", [])):
-        return vista.quitar_tarea(datos, id_evento)
-    return vista.quitar_evento(datos, id_evento)
-
-
-def al_quitar(quitar: Callable[[dict, str], dict], clave: str) -> None:
-    if estado[clave] is not None:
-        try:
-            interfaz_datos.cambiar_dia(quitar(estado.datos, estado[clave]))
-        except interfaz_datos.ERRORES as fallo:
-            estado.error_mi_dia = vista.mensaje_de_error(fallo)
-        estado.version += 1
-
-
-# --- Pestaña "Día" -----------------------------------------------------------
-
-
-def seccion_tareas(dia: Dia) -> None:
-    v = estado.version
-    st.subheader("Tareas")
-    tareas = [t for t in estado.datos.get("tareas", []) if not rutina.es_pausa(t)]
-    nombres = {t["id"]: t["nombre"] for t in tareas}
-    if tareas:
-        st.dataframe(vista.tabla_de_tareas({**estado.datos, "tareas": tareas}), hide_index=True)
-        columna, boton = st.columns([3, 1], vertical_alignment="bottom")
-        columna.selectbox(
-            "Tarea a quitar",
-            list(nombres),
-            format_func=nombres.get,
-            index=None,
-            placeholder="Elige una tarea",
-            key=f"quitar_tarea_{v}",
-        )
-        boton.button(
-            "Quitar tarea",
-            key="boton_quitar_tarea",
-            on_click=al_quitar,
-            args=(vista.quitar_tarea, f"quitar_tarea_{v}"),
-        )
-    else:
-        st.info("Todavía no hay tareas.")
-
-    p = f"tarea_{v}"
-    with st.expander("Agregar tarea", expanded=not dia.tareas or "error_tarea" in estado):
-        # Sin `st.form`: dentro de uno, marcar una casilla no muestra sus campos.
-        with st.container():
-            st.text_input("Nombre", key=f"{p}_nombre")
-            a, b, c = st.columns(3)
-            a.number_input(
-                "Duración (horas)", 0.5, 12.0, 1.0, 0.5, key=f"{p}_horas",
-                help="Con el tope, una tarea de más de 3 h no se puede programar: pártela.",
-            )
-            b.slider("Prioridad", 1, 5, 3, key=f"{p}_prioridad")
-            c.selectbox("Energía que requiere", ["baja", "media", "alta"], 1, key=f"{p}_energia")
-            st.text_input(
-                "Categoría", "general", key=f"{p}_categoria",
-                help='Las tareas "comida" o "descanso" cuentan como pausa.',
-            )
-            if nombres:
-                st.multiselect(
-                    "Depende de", list(nombres), format_func=nombres.get, key=f"{p}_depende"
-                )
-            if st.checkbox("Tiene plazo", key=f"{p}_con_plazo"):
-                a, b = st.columns(2)
-                a.date_input("Fecha del plazo", dia.fecha, format="DD/MM/YYYY", key=f"{p}_fecha")
-                b.time_input("Hora del plazo", time(22, 0), step=MEDIA_HORA, key=f"{p}_hora")
-                st.checkbox("El plazo es obligatorio (duro)", key=f"{p}_duro")
-            st.checkbox("La tarea es obligatoria", key=f"{p}_obligatoria")
-            if st.checkbox("Solo en un horario", key=f"{p}_con_ventana"):
-                a, b = st.columns(2)
-                a.time_input(
-                    "Desde", dia.configuracion.inicio_dia, step=MEDIA_HORA, key=f"{p}_desde"
-                )
-                b.time_input("Hasta", time(22, 0), step=MEDIA_HORA, key=f"{p}_hasta")
-            st.button("Agregar tarea", key=f"{p}_agregar", on_click=al_agregar_tarea, args=(p,))
-        if "error_tarea" in estado:
-            st.error(estado.error_tarea)
-
-
-def seccion_eventos(dia: Dia) -> None:
-    v = estado.version
-    st.subheader("Eventos fijos")
-    visible, _ = rutina.separar_pausas(dia, Plan(estado="UNKNOWN"))
-    if visible.eventos:
-        st.dataframe(vista.tabla_de_eventos(visible), hide_index=True)
-        nombres = {e.id: e.nombre for e in visible.eventos}
-        columna, boton = st.columns([3, 1], vertical_alignment="bottom")
-        columna.selectbox(
-            "Evento a quitar",
-            list(nombres),
-            format_func=nombres.get,
-            index=None,
-            placeholder="Elige un evento",
-            key=f"quitar_evento_{v}",
-        )
-        boton.button(
-            "Quitar evento",
-            key="boton_quitar_evento",
-            on_click=al_quitar,
-            args=(quitar_evento_o_descanso, f"quitar_evento_{v}"),
-        )
-    else:
-        st.info("No hay eventos fijos.")
-
-    p = f"evento_{v}"
-    with st.expander("Agregar evento fijo", expanded="error_evento" in estado):
-        with st.form(f"form_{p}"):
-            st.text_input("Nombre", key=f"{p}_nombre")
-            a, b = st.columns(2)
-            a.time_input("Inicio", time(8, 0), step=MEDIA_HORA, key=f"{p}_inicio")
-            b.time_input("Fin", time(10, 0), step=MEDIA_HORA, key=f"{p}_fin")
-            st.form_submit_button("Agregar evento", on_click=al_agregar_evento, args=(p,))
-        if "error_evento" in estado:
-            st.error(estado.error_evento)
 
 
 # --- Pestaña "Plan" ----------------------------------------------------------
@@ -536,8 +374,8 @@ def principal() -> None:
         ["Día", "Plan", "Algoritmos del curso", *interfaz_datos.SECCIONES]
     )
     with pestana_dia:
-        seccion_tareas(dia)
-        seccion_eventos(dia)
+        interfaz_dia.seccion_tareas(dia)
+        interfaz_dia.seccion_eventos(dia)
     with pestana_plan:
         seccion_plan(umbral)
     with pestana_algoritmos:

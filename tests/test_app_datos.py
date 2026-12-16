@@ -28,6 +28,20 @@ def pulsar(app: AppTest, etiqueta: str) -> AppTest:
     return app
 
 
+def filas(app: AppTest, seccion: str) -> list[str]:
+    """Los ids de las filas de la pestaña Día: cada una tiene su menú «⋯»."""
+    prefijo = f"menu_dia_{seccion}_"
+    claves = [m.key or "" for m in app.get("menu_button")]
+    return [c.removeprefix(prefijo) for c in claves if c.startswith(prefijo)]
+
+
+def nombres_de_eventos(app: AppTest) -> list[str]:
+    """Los nombres de las filas de eventos y pausas de la pestaña Día."""
+    datos = app.session_state["datos"]
+    por_id = {e["id"]: e["nombre"] for e in [*datos["eventos"], *datos["tareas"]]}
+    return [por_id[i] for i in filas(app, "eventos")]
+
+
 def tabla(app: AppTest, columna: str):
     return next((d.value for d in app.dataframe if columna in d.value.columns), None)
 
@@ -153,7 +167,8 @@ def test_editar_una_tarea_abre_el_dialogo_lleno_y_no_crea_otra() -> None:
 
 def test_el_menu_de_una_tarea_solo_tiene_editar_y_eliminar() -> None:
     frecuente()
-    assert [list(m.options) for m in abrir().get("menu_button")] == [["Editar", "Eliminar"]]
+    menus = [m for m in abrir().get("menu_button") if m.key.startswith("menu_tareas_")]
+    assert [list(m.options) for m in menus] == [["Editar", "Eliminar"]]
 
 
 def test_eliminar_una_tarea_pide_confirmacion_y_dice_que_afecta() -> None:
@@ -178,7 +193,8 @@ def test_una_tarea_que_se_repite_no_tiene_boton_de_agregar() -> None:
 
 
 def test_los_campos_opcionales_de_agregar_tarea_estan_ocultos(app: AppTest) -> None:
-    p = f"tarea_{app.session_state['version']}"
+    app = pulsar(app, "Agregar tarea")
+    p = f"dia_tarea_{app.session_state['dialogo'][3]}"
     ocultos = {f"{p}_{c}" for c in ("fecha", "hora", "duro", "desde", "hasta")}
 
     def visibles() -> set[str]:
@@ -285,7 +301,7 @@ def test_editar_abre_el_dialogo_lleno_y_no_crea_otro() -> None:
 
 def test_el_menu_solo_tiene_editar_y_eliminar() -> None:
     evento_guardado()
-    menus = abrir().get("menu_button")
+    menus = [m for m in abrir().get("menu_button") if m.key.startswith("menu_eventos_")]
     assert [list(m.options) for m in menus] == [["Editar", "Eliminar"]]
 
 
@@ -315,8 +331,8 @@ def test_un_descanso_se_ve_como_evento_y_no_como_tarea() -> None:
     evento_guardado(nombre="Almuerzo", dias_semana={0}, inicio=time(13), fin=time(14), tipo="pausa")
     recurrente()
     app = abrir_mi_dia(abrir())
-    assert list(tabla(app, "Evento fijo")["Evento fijo"]) == ["Almuerzo"]
-    assert len(tabla(app, "Duración (h)")) == 1
+    assert nombres_de_eventos(app) == ["Almuerzo"]
+    assert len(filas(app, "tareas")) == 1
     app.button(key="planificar").click().run()
     assert not app.exception
     assert {m.label: m.value for m in app.metric}["Tareas planificadas"] == "1 de 1"
@@ -350,15 +366,22 @@ def test_mi_dia_se_actualiza_si_no_se_edito() -> None:
 
 
 def agregar_a_mano(app: AppTest, nombre: str) -> AppTest:
-    p = f"tarea_{app.session_state['version']}"
-    app.text_input(key=f"{p}_nombre").set_value(nombre)
-    return pulsar(app, "Agregar tarea")
+    app = pulsar(app, "Agregar tarea")
+    app.text_input(key=f"dia_tarea_{app.session_state['dialogo'][3]}_nombre").set_value(nombre)
+    return pulsar(app, "Guardar")
+
+
+def menu_del_dia(app: AppTest, seccion: str, id_: str, accion: str) -> AppTest:
+    caja = next(m for m in app.get("menu_button") if m.key == f"menu_dia_{seccion}_{id_}")
+    app = caja.click(accion).run()
+    assert not app.exception
+    return app
 
 
 def quitar_del_dia(app: AppTest, nombre: str) -> AppTest:
     id_ = next(t["id"] for t in app.session_state["datos"]["tareas"] if t["nombre"] == nombre)
-    app.selectbox(key=f"quitar_tarea_{app.session_state['version']}").set_value(id_).run()
-    return pulsar(app, "Quitar tarea")
+    app = menu_del_dia(app, "tareas", id_, "Eliminar")
+    return pulsar(app, "Solo este día" if id_.startswith("recurrente-") else "Eliminar")
 
 
 def test_lo_agregado_a_mano_sobrevive_a_cambiar_de_origen() -> None:
@@ -413,11 +436,13 @@ def test_una_plantilla_agregada_a_mi_dia_se_guarda() -> None:
 
 def test_avisa_si_un_evento_a_mano_choca_con_una_clase() -> None:
     app = abrir_mi_dia(abrir())
-    p = f"evento_{app.session_state['version']}"
+    app = pulsar(app, "Agregar evento")
+    p = f"dia_evento_{app.session_state['dialogo'][3]}"
     app.text_input(key=f"{p}_nombre").set_value("Dentista")
+    app.selectbox(key=f"{p}_tipo").set_value("ocupado")
     app.time_input(key=f"{p}_inicio").set_value(time(9))
     app.time_input(key=f"{p}_fin").set_value(time(11))
-    app = pulsar(app, "Agregar evento")
+    app = pulsar(app, "Guardar")
     Almacen().guardar(EventoSemanal(nombre="Cálculo", dias_semana={0}, tipo="ocupado", inicio=time(8), fin=time(10),
                             vigente_desde=date(2026, 8, 1), vigente_hasta=date(2026, 12, 31)))
     app.run()

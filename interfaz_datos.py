@@ -80,12 +80,14 @@ def _al_elegir_accion(clave: str, seccion: str, id_: Any) -> None:
     abrir_dialogo(seccion, estado[clave], id_)
 
 
-def menu_de_fila(contenedor: Any, seccion: str, id_: Any) -> None:
+def menu_de_fila(
+    contenedor: Any, seccion: str, id_: Any, acciones: list[str] = ACCIONES
+) -> None:
     """El botón «⋯» de una fila."""
     clave = f"menu_{seccion}_{id_}"
     contenedor.menu_button(
         "⋯",
-        ACCIONES,
+        acciones,
         key=clave,
         type="tertiary",
         on_click=_al_elegir_accion,
@@ -93,7 +95,7 @@ def menu_de_fila(contenedor: Any, seccion: str, id_: Any) -> None:
     )
 
 
-def _aplicar_y_cerrar(accion: Callable[[], Any]) -> None:
+def aplicar_y_cerrar(accion: Callable[[], Any]) -> None:
     """Hace el cambio y cierra el diálogo. Si falla, lo dice y el diálogo sigue abierto."""
     try:
         accion()
@@ -104,14 +106,17 @@ def _aplicar_y_cerrar(accion: Callable[[], Any]) -> None:
         st.rerun()
 
 
-def _dialogo(titulo: str, contenido: Callable[[], None]) -> None:
+def dialogo(titulo: str, contenido: Callable[[], None]) -> None:
     st.dialog(titulo, on_dismiss=cerrar_dialogo)(contenido)()
 
 
 # --- Eventos fijos -----------------------------------------------------------
 
 
-def _formulario_de_evento(actual: EventoSemanal | None, n: int) -> None:
+def formulario_de_evento(
+    actual: EventoSemanal | None, n: int, despues: Callable[[], Any] = lambda: None
+) -> None:
+    """Crea o edita un evento fijo. `despues` se ejecuta solo si se llegó a guardar."""
     p = f"evento_guardado_{n}"
     hoy = date.today()
     nombre = st.text_input(
@@ -168,7 +173,11 @@ def _formulario_de_evento(actual: EventoSemanal | None, n: int) -> None:
         cerrar_dialogo()
         st.rerun()
     if guardar.button("Guardar", type="primary", key=f"{p}_guardar"):
-        _aplicar_y_cerrar(lambda: _guardar_evento(actual, nombre, dias, inicio, fin, tipo, desde, hasta))
+        def accion() -> None:
+            _guardar_evento(actual, nombre, dias, inicio, fin, tipo, desde, hasta)
+            despues()
+
+        aplicar_y_cerrar(accion)
 
 
 def _guardar_evento(
@@ -208,7 +217,7 @@ def _eliminar_evento(evento: EventoSemanal) -> None:
         cerrar_dialogo()
         st.rerun()
     if eliminar.button("Eliminar", type="primary", key="eliminar_evento_confirmar"):
-        _aplicar_y_cerrar(lambda: Almacen().borrar(EventoSemanal, evento.id))
+        aplicar_y_cerrar(lambda: Almacen().borrar(EventoSemanal, evento.id))
 
 
 def _mostrar_dialogo_de_eventos(por_id: dict[int | None, EventoSemanal]) -> None:
@@ -216,15 +225,15 @@ def _mostrar_dialogo_de_eventos(por_id: dict[int | None, EventoSemanal]) -> None
     if seccion != "eventos":
         return
     if accion == "Nuevo":
-        _dialogo("Nuevo evento", lambda: _formulario_de_evento(None, n))
+        dialogo("Nuevo evento", lambda: formulario_de_evento(None, n))
         return
     evento = por_id.get(id_)
     if evento is None:  # se eliminó mientras tanto
         cerrar_dialogo()
     elif accion == "Editar":
-        _dialogo("Editar evento", lambda: _formulario_de_evento(evento, n))
+        dialogo("Editar evento", lambda: formulario_de_evento(evento, n))
     elif accion == "Eliminar":
-        _dialogo("Eliminar evento", lambda: _eliminar_evento(evento))
+        dialogo("Eliminar evento", lambda: _eliminar_evento(evento))
 
 
 def seccion_eventos_fijos() -> None:
@@ -260,7 +269,10 @@ HORARIOS = {
 REPETIR = ["Nunca", "Días de la semana"]
 
 
-def _formulario_de_tarea(actual: TareaFrecuente | None, n: int) -> None:
+def formulario_de_tarea(
+    actual: TareaFrecuente | None, n: int, despues: Callable[[], Any] = lambda: None
+) -> None:
+    """Crea o edita una tarea frecuente. `despues` se ejecuta solo si se llegó a guardar."""
     p = f"frecuente_{n}"
     nombre = st.text_input("Nombre", actual.nombre if actual else "", key=f"{p}_nombre")
     a, b, c = st.columns(3)
@@ -374,13 +386,14 @@ def _formulario_de_tarea(actual: TareaFrecuente | None, n: int) -> None:
                 activa=activa,
             )
         )
+        despues()
 
     guardar, cancelar, _ = st.columns([1, 1, 2])
     if cancelar.button("Cancelar", key=f"{p}_cancelar"):
         cerrar_dialogo()
         st.rerun()
     if guardar.button("Guardar", type="primary", key=f"{p}_guardar"):
-        _aplicar_y_cerrar(guardar_tarea)
+        aplicar_y_cerrar(guardar_tarea)
 
 
 def _eliminar_tarea(tarea: TareaFrecuente) -> None:
@@ -390,7 +403,7 @@ def _eliminar_tarea(tarea: TareaFrecuente) -> None:
         cerrar_dialogo()
         st.rerun()
     if eliminar.button("Eliminar", type="primary", key="eliminar_tarea_confirmar"):
-        _aplicar_y_cerrar(lambda: Almacen().borrar(TareaFrecuente, tarea.id))
+        aplicar_y_cerrar(lambda: Almacen().borrar(TareaFrecuente, tarea.id))
 
 
 def _mostrar_dialogo_de_tareas(por_id: dict[int | None, TareaFrecuente]) -> None:
@@ -398,15 +411,15 @@ def _mostrar_dialogo_de_tareas(por_id: dict[int | None, TareaFrecuente]) -> None
     if seccion != "tareas":
         return
     if accion == "Nuevo":
-        _dialogo("Nueva tarea", lambda: _formulario_de_tarea(None, n))
+        dialogo("Nueva tarea", lambda: formulario_de_tarea(None, n))
         return
     tarea = por_id.get(id_)
     if tarea is None:  # se eliminó mientras tanto
         cerrar_dialogo()
     elif accion == "Editar":
-        _dialogo("Editar tarea", lambda: _formulario_de_tarea(tarea, n))
+        dialogo("Editar tarea", lambda: formulario_de_tarea(tarea, n))
     elif accion == "Eliminar":
-        _dialogo("Eliminar tarea", lambda: _eliminar_tarea(tarea))
+        dialogo("Eliminar tarea", lambda: _eliminar_tarea(tarea))
 
 
 def _al_agregar_al_dia(tarea: TareaFrecuente) -> None:
