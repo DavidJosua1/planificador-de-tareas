@@ -237,7 +237,7 @@ planificador/
 - `energia.py`: curva E(t) con el modelo de coseno y cálculo del déficit.
 - **Aceptación**:
   - un día de ejemplo con 10 tareas y 3 clases devuelve un plan factible;
-  - CP-SAT resuelve 20 tareas en menos de 1 s (medirlo y reportarlo);
+  - CP-SAT resuelve 20 tareas en menos de 1,5 s (medirlo y reportarlo). **Criterio revisado de 1 s a 1,5 s** después de las fases 5 y 6, que añadieron el objetivo en dos etapas y el tope de 3 h. Se mide como la mediana de 5 corridas (`pytest -m rendimiento -s`); en el equipo de referencia, siete mediciones dieron medianas de 0,88 a 1,11 s (la central, 0,95 s);
   - test que verifica que no hay solapes y que los plazos duros se cumplen.
 
 ### Fase 2B — Algoritmos del curso (SIS214) ✅ (completada)

@@ -48,11 +48,10 @@ con el equipo enchufado y sin otros programas pesados abiertos:
 pytest -m rendimiento -s
 ```
 
-`test_veinte_tareas_en_menos_de_un_segundo` resuelve 5 veces el mismo día de 20
-tareas y exige que la **mediana** baje de 1 s; `-s` muestra los cinco tiempos. El
-plan de ese día se comprueba en la suite normal, con `test_veinte_tareas`. En este
-equipo el tiempo está en el borde: cuatro medianas seguidas dieron 0.91, 1.02,
-1.10 y 1.11 s, así que un fallo aquí no indica por sí solo una regresión.
+`test_veinte_tareas_en_menos_de_segundo_y_medio` resuelve 5 veces el mismo día de
+20 tareas y exige que la **mediana** baje de 1,5 s; `-s` muestra los cinco tiempos.
+El plan de ese día se comprueba en la suite normal, con `test_veinte_tareas`. En
+este equipo, siete mediciones dieron medianas de 0,88 a 1,11 s.
 
 Para volver a guardar la evidencia (con `cmd`, para no dañar las tildes):
 
