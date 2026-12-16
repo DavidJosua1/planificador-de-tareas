@@ -104,6 +104,9 @@ planificador/
 │   ├── macro.py                # nivel macro: qué día va cada bloque, con CP-SAT
 │   ├── reparto_semanal.py      # une macro y planificador diario; proponer y aplicar la semana
 │   ├── riesgo_semana.py        # Monte Carlo de varios días
+│   ├── habitos.py              # detecta hábitos en el historial
+│   ├── propuesta_semana.py     # la semana propuesta: aprobar, editar o rechazar
+│   ├── preferencias.py         # pesos aprendidos de mover, fijar y quitar
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija
 ├── tests/
@@ -127,9 +130,10 @@ planificador/
 ├── interfaz_hechas.py          # botón y diálogo «Marcar como hecha»
 ├── interfaz_calendario.py      # diálogos de exportar e importar calendario
 ├── interfaz_reparto.py         # tareas para repartir y «Planificar la semana»
+├── interfaz_propuestas.py      # sugerencias: semana propuesta, hábitos y lo aprendido
 ├── interfaz_datos.py           # pestañas de tareas frecuentes, eventos fijos e historial
 ├── DECISIONES.md               # decisiones tomadas en el trabajo autónomo y lo pendiente
-└── docs/                       # capturas, .ics de prueba
+└── docs/                       # ALGORITMOS.md (SIS214), capturas, .ics de prueba
 ```
 
 ## Convenciones del dominio
@@ -407,16 +411,11 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 - Baseline del curso: **First Fit Decreasing** en `algoritmos_curso/first_fit.py`; la comparación con CP-SAT es `python -m experimentos.reparto --rapido`.
 - **Límites conocidos**: la capacidad diaria es una relajación; la probabilidad solo se calcula cuando todos los bloques nuevos de la tarea caen en los 7 días con hora.
 
-### Fase 9 — Propuesta automática de la semana (pendiente)
-- Detecta recurrencias por frecuencia en el historial (misma tarea, mismo día de la semana, en suficientes semanas) y aprende preferencias (duración, día, horario) de las ediciones que el usuario hace a las propuestas.
-- Cada tarea propuesta muestra por qué se propone ("la hiciste 5 de los últimos 6 martes").
-- Interfaz: aprobar, editar o rechazar cada tarea. **Nada se programa sin aprobación**: solo las aprobadas o editadas llegan al nivel macro.
-- Son reglas estadísticas transparentes: sin LLM y sin ajustar los pesos del objetivo.
-- **Aceptación**:
-  - un historial sintético con un patrón conocido produce esa propuesta, y uno sin patrón no produce ninguna;
-  - una propuesta pendiente o rechazada no aparece en ningún plan;
-  - tras editar de forma repetida el mismo campo, la siguiente propuesta usa el valor preferido;
-  - la misma base de datos da siempre las mismas propuestas.
+### Fase 9 — Propuesta automática de la semana ✅ (completada)
+- **Hábitos** (`habitos.py`): algo es un hábito de los martes si se marcó como hecho en 3 o más de los últimos 6 martes. Se sugiere convertirlo en tarea frecuente, con su explicación ("lo hiciste 3 martes seguidos"), y **solo se crea con confirmación**.
+- **Semana propuesta** (`propuesta_semana.py`): hábitos y bloques por repartir de los próximos 7 días. Cada elemento se aprueba, se edita o se rechaza; nada viene aprobado. Lo aprobado se comprueba con el planificador diario antes de guardarse. Dos correcciones seguidas de la duración o del día al mismo valor cambian la siguiente propuesta.
+- **Preferencias** (`preferencias.py`): media móvil exponencial (α = 0,15) sobre `w_energia`, `w_prioridad` y `w_descanso`, acotada a [0,5; 2], con `w_energia >= w_prioridad`. Aprende solo de cambios de plan que se guardaron, se aplica solo en «Mi día» y en la semana, y se puede apagar u olvidar. Reemplaza el "sin ajustar los pesos" del diseño original, por decisión del usuario (`DECISIONES.md`, D11).
+- Reglas estadísticas transparentes, sin LLM.
 
 ## Comandos
 
@@ -431,6 +430,7 @@ python -m experimentos.crecimiento   # --reiniciar descarta el avance guardado
 python -m experimentos.ablacion
 python -m experimentos.graficos
 python -m experimentos.diagnostico_correccion   # explica el efecto de la corrección
+python -m experimentos.reparto --rapido         # CP-SAT frente a First Fit Decreasing
 streamlit run app.py
 ```
 

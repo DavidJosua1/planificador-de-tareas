@@ -5,7 +5,14 @@ Cada entrada dice el contexto, las alternativas, qué se eligió y por qué. Lo 
 
 ## Pendiente
 
-(se completa al final)
+Ordenado por importancia.
+
+1. **Comprobar si Google Calendar respeta los recordatorios del `.ics`.** Necesita tu cuenta. Los pasos están en D6 y el archivo, en `docs/prueba-recordatorios.ics`.
+2. **Probar la importación con tu dirección secreta real.** El código y sus tests están, pero nunca se descargó nada de Google (ver D7). El camino por archivo `.ics` sí se probó en el navegador.
+3. **Un rechazo no se puede deshacer desde la interfaz.** Ni "No sugerir" en un hábito ni "Rechazar" en la semana propuesta tienen todavía un botón para recuperarlos. La función existe para hábitos (`habitos.olvidar_rechazos`); falta decidir dónde ponerla.
+4. **"Planificar la semana" y "Proponer mi semana" se parecen.** El primero reparte solo las tareas para repartir, a 28 días; el segundo propone 7 días, con hábitos, uno por uno. Funcionan, pero conviene que los uses y decidas si deberían ser un solo botón.
+5. **Revisar qué aprende cada edición** (D11). Es una heurística razonable, sin datos tuyos detrás.
+6. **La probabilidad de la semana solo se calcula si todos los bloques nuevos de la tarea caen en los 7 días con hora.** Más allá no se muestra ninguna, en vez de inventarla.
 
 ## Decisiones
 
