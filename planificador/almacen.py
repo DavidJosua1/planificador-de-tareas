@@ -29,9 +29,11 @@ from planificador.tiempo import hora_a_franja
 
 VARIABLE_RUTA = "PLANIFICADOR_BD"
 RUTA_PREDETERMINADA = Path(__file__).resolve().parent.parent / "datos" / "planificador.db"
-VERSION_ESQUEMA = 1
+VERSION_ESQUEMA = 2
 
-_ESQUEMA = f"""
+# Una base nueva se crea con el esquema 1 y pasa por las mismas migraciones que
+# una antigua: así hay un solo camino hasta el esquema actual.
+_ESQUEMA_V1 = f"""
 BEGIN;
 CREATE TABLE IF NOT EXISTS plantillas (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,9 +77,67 @@ CREATE TABLE IF NOT EXISTS hechas (
     origen    TEXT    NOT NULL,
     PRIMARY KEY (fecha, id_tarea)
 );
-PRAGMA user_version = {VERSION_ESQUEMA};
+PRAGMA user_version = 1;
 COMMIT;
 """
+
+# Esquema 2: plantillas y recurrentes pasan a una sola tabla, y los eventos fijos
+# admiten no tener vigencia y contar como descanso. Las recurrentes conservan su
+# id, porque de él sale el id de la tarea en el día.
+_MIGRACION_V2 = (
+    f"""CREATE TABLE tareas_guardadas (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre      TEXT    NOT NULL,
+        duracion    INTEGER NOT NULL CHECK (duracion >= 1),
+        prioridad   INTEGER NOT NULL CHECK (prioridad BETWEEN 1 AND {PRIORIDAD_MAXIMA}),
+        energia     TEXT    NOT NULL CHECK (energia IN ('baja', 'media', 'alta')),
+        categoria   TEXT    NOT NULL,
+        dias_semana TEXT    NOT NULL DEFAULT '',
+        horario     TEXT    NOT NULL CHECK (horario IN ('fijo', 'flexible', 'opcional')),
+        hora        TEXT,
+        desde       TEXT,
+        hasta       TEXT,
+        hora_plazo  TEXT,
+        plazo_duro  INTEGER NOT NULL DEFAULT 0,
+        obligatoria INTEGER NOT NULL DEFAULT 0,
+        activa      INTEGER NOT NULL DEFAULT 1
+    )""",
+    """INSERT INTO tareas_guardadas
+        (id, nombre, duracion, prioridad, energia, categoria, dias_semana, horario,
+         desde, hasta, hora_plazo, plazo_duro, obligatoria, activa)
+    SELECT id, nombre, duracion, prioridad, energia, categoria, dias_semana, 'flexible',
+           desde, hasta, hora_plazo, plazo_duro, obligatoria, activa
+    FROM recurrentes""",
+    # Los ids borrados de recurrentes tampoco se reutilizan.
+    """UPDATE sqlite_sequence
+    SET seq = MAX(seq, (SELECT seq FROM sqlite_sequence WHERE name = 'recurrentes'))
+    WHERE name = 'tareas_guardadas'
+      AND EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'recurrentes')""",
+    """INSERT INTO sqlite_sequence (name, seq)
+    SELECT 'tareas_guardadas', seq FROM sqlite_sequence
+    WHERE name = 'recurrentes'
+      AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'tareas_guardadas')""",
+    """INSERT INTO tareas_guardadas (nombre, duracion, prioridad, energia, categoria, horario)
+    SELECT nombre, duracion, prioridad, energia, categoria, 'opcional'
+    FROM plantillas ORDER BY id""",
+    "DROP TABLE recurrentes",
+    "DROP TABLE plantillas",
+    "ALTER TABLE clases RENAME TO clases_v1",
+    """CREATE TABLE clases (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre        TEXT    NOT NULL,
+        dia_semana    INTEGER NOT NULL CHECK (dia_semana BETWEEN 0 AND 6),
+        inicio        TEXT    NOT NULL,
+        fin           TEXT    NOT NULL,
+        vigente_desde TEXT,
+        vigente_hasta TEXT,
+        descanso      INTEGER NOT NULL DEFAULT 0
+    )""",
+    """INSERT INTO clases (id, nombre, dia_semana, inicio, fin, vigente_desde, vigente_hasta)
+    SELECT id, nombre, dia_semana, inicio, fin, vigente_desde, vigente_hasta FROM clases_v1""",
+    "DROP TABLE clases_v1",
+    "PRAGMA user_version = 2",
+)
 
 Nombre = Annotated[str, Field(min_length=1)]
 DiaSemana = Annotated[int, Field(ge=0, le=6)]  # 0 es lunes, como `date.weekday()`
@@ -192,7 +252,23 @@ def ruta_configurada() -> Path:
 
 
 Guardable = TypeVar("Guardable", Plantilla, Recurrente, Clase)
-_TABLAS: dict[type, str] = {Plantilla: "plantillas", Recurrente: "recurrentes", Clase: "clases"}
+# Plantillas y recurrentes son dos vistas de la misma tabla: una plantilla no se
+# repite y una recurrente sí.
+_TABLAS: dict[type, str] = {
+    Plantilla: "tareas_guardadas",
+    Recurrente: "tareas_guardadas",
+    Clase: "clases",
+}
+_FILTROS: dict[type, str] = {
+    Plantilla: "dias_semana = ''",
+    Recurrente: "dias_semana != ''",
+    Clase: "TRUE",
+}
+_COLUMNAS_FIJAS: dict[type, dict[str, Any]] = {
+    Plantilla: {"horario": "opcional"},
+    Recurrente: {"horario": "flexible"},
+    Clase: {},
+}
 
 
 def _a_columna(valor: Any) -> Any:
@@ -206,7 +282,8 @@ def _a_columna(valor: Any) -> Any:
 
 
 def _desde_fila(tipo: type[Guardable], fila: sqlite3.Row) -> Guardable:
-    datos = dict(fila)
+    # La tabla puede tener columnas que este tipo no usa.
+    datos = {campo: fila[campo] for campo in tipo.model_fields}
     if tipo is Recurrente:
         datos["dias_semana"] = datos["dias_semana"].split(",")
     return tipo.model_validate(datos)
@@ -218,14 +295,38 @@ class Almacen:
     def __init__(self, ruta: str | Path | None = None) -> None:
         self.ruta = Path(ruta) if ruta is not None else ruta_configurada()
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
+        version = self._version()
+        if version > VERSION_ESQUEMA:
+            raise ValueError(
+                f"la base '{self.ruta}' es de una versión más nueva del planificador "
+                f"(esquema {version}; esta entiende hasta el {VERSION_ESQUEMA})"
+            )
+        if version < 1:
+            with closing(sqlite3.connect(self.ruta)) as conexion:
+                conexion.executescript(_ESQUEMA_V1)
+        elif version == 1:
+            self._respaldar(version)
+        if version < 2:
+            with self._transaccion() as conexion:
+                # Se vuelve a mirar con la escritura tomada: otro hilo pudo migrar.
+                if conexion.execute("PRAGMA user_version").fetchone()[0] == 1:
+                    for sentencia in _MIGRACION_V2:
+                        conexion.execute(sentencia)
+
+    def _version(self) -> int:
         with closing(sqlite3.connect(self.ruta)) as conexion:
-            version = conexion.execute("PRAGMA user_version").fetchone()[0]
-            if version > VERSION_ESQUEMA:
-                raise ValueError(
-                    f"la base '{self.ruta}' es de una versión más nueva del planificador "
-                    f"(esquema {version}; esta entiende hasta el {VERSION_ESQUEMA})"
-                )
-            conexion.executescript(_ESQUEMA)
+            return conexion.execute("PRAGMA user_version").fetchone()[0]
+
+    def _respaldar(self, version: int) -> None:
+        """Copia la base antes de migrarla. Una copia que ya existe no se pisa."""
+        copia = self.ruta.with_name(f"{self.ruta.name}.v{version}.bak")
+        if copia.exists():
+            return
+        with (
+            closing(sqlite3.connect(self.ruta)) as origen,
+            closing(sqlite3.connect(copia)) as destino,
+        ):
+            origen.backup(destino)
 
     @contextmanager
     def _transaccion(self) -> Iterator[sqlite3.Connection]:
@@ -254,6 +355,7 @@ class Almacen:
         # Se valida otra vez: `model_copy(update=...)` no valida.
         elemento = tipo.model_validate(elemento.model_dump())
         datos = {c: _a_columna(v) for c, v in elemento if c != "id"}
+        nuevos = {**datos, **_COLUMNAS_FIJAS[tipo]}
         with self._transaccion() as conexion:
             if isinstance(elemento, Clase):
                 for fila in conexion.execute(
@@ -267,13 +369,14 @@ class Almacen:
                         )
             if elemento.id is None:
                 cursor = conexion.execute(
-                    f"INSERT INTO {tabla} ({', '.join(datos)}) "
-                    f"VALUES ({', '.join('?' * len(datos))})",
-                    tuple(datos.values()),
+                    f"INSERT INTO {tabla} ({', '.join(nuevos)}) "
+                    f"VALUES ({', '.join('?' * len(nuevos))})",
+                    tuple(nuevos.values()),
                 )
                 return elemento.model_copy(update={"id": cursor.lastrowid})
             cursor = conexion.execute(
-                f"UPDATE {tabla} SET {', '.join(f'{c} = ?' for c in datos)} WHERE id = ?",
+                f"UPDATE {tabla} SET {', '.join(f'{c} = ?' for c in datos)} "
+                f"WHERE id = ? AND {_FILTROS[tipo]}",
                 (*datos.values(), elemento.id),
             )
             if cursor.rowcount == 0:
@@ -282,13 +385,15 @@ class Almacen:
 
     def listar(self, tipo: type[Guardable]) -> list[Guardable]:
         """Todos los elementos de ese tipo, en el orden en que se crearon."""
-        filas = self._leer(f"SELECT * FROM {_TABLAS[tipo]} ORDER BY id")
+        filas = self._leer(f"SELECT * FROM {_TABLAS[tipo]} WHERE {_FILTROS[tipo]} ORDER BY id")
         return [_desde_fila(tipo, fila) for fila in filas]
 
     def borrar(self, tipo: type[Guardable], id: int) -> bool:
         """Borra el elemento. Devuelve False si no existía."""
         with self._transaccion() as conexion:
-            cursor = conexion.execute(f"DELETE FROM {_TABLAS[tipo]} WHERE id = ?", (id,))
+            cursor = conexion.execute(
+                f"DELETE FROM {_TABLAS[tipo]} WHERE id = ? AND {_FILTROS[tipo]}", (id,)
+            )
             return cursor.rowcount > 0
 
     # --- Tareas hechas -------------------------------------------------------

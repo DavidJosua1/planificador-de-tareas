@@ -95,6 +95,102 @@ def test_rechaza_una_base_de_una_version_mas_nueva(ruta: Path) -> None:
         Almacen(ruta)
 
 
+def base_v1(ruta: Path) -> None:
+    """Una base como la que dejaba la primera versión, con datos."""
+    with closing(sqlite3.connect(ruta)) as conexion:
+        conexion.executescript(modulo._ESQUEMA_V1)
+        with conexion:
+            conexion.execute(
+                "INSERT INTO plantillas VALUES (1, 'Leer paper', 3, 4, 'baja', 'lectura')"
+            )
+            conexion.execute(
+                "INSERT INTO recurrentes VALUES "
+                "(1, 'Repaso', 2, 3, 'alta', 'estudio', '1,3', '16:00', '21:00', '22:00', 1, 1, 1),"
+                "(5, 'Gimnasio', 3, 2, 'media', 'salud', '0', NULL, NULL, NULL, 0, 0, 0)"
+            )
+            conexion.execute(
+                "INSERT INTO clases VALUES (2, 'Cálculo', 1, '08:00', '10:00', "
+                "'2026-08-01', '2026-12-31')"
+            )
+            conexion.execute(
+                "INSERT INTO hechas VALUES "
+                "('2026-12-14', 'informe', 'Informe', 'estudio', 2, 3.0, 'manual')"
+            )
+
+
+def test_la_migracion_conserva_todo(ruta: Path) -> None:
+    base_v1(ruta)
+    base = Almacen(ruta)
+    assert [
+        p.model_dump(exclude={"id"}) for p in base.listar(Plantilla)
+    ] == [
+        {"nombre": "Leer paper", "duracion": 3, "prioridad": 4, "energia": "baja",
+         "categoria": "lectura"}
+    ]
+    assert base.listar(Recurrente) == [
+        Recurrente(
+            id=1, nombre="Repaso", duracion=2, prioridad=3, energia="alta", categoria="estudio",
+            dias_semana={1, 3}, desde=time(16), hasta=time(21), hora_plazo=time(22),
+            plazo_duro=True, obligatoria=True,
+        ),
+        Recurrente(
+            id=5, nombre="Gimnasio", duracion=3, prioridad=2, categoria="salud",
+            dias_semana={0}, activa=False,
+        ),
+    ]
+    assert base.listar(Clase) == [clase(id=2, dia_semana=1)]
+    assert base.hechas() == [hecha()]
+
+
+def test_antes_de_migrar_queda_una_copia(ruta: Path) -> None:
+    base_v1(ruta)
+    Almacen(ruta)
+    with closing(sqlite3.connect(ruta.with_name("prueba.db.v1.bak"))) as copia:
+        assert copia.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert copia.execute("SELECT nombre FROM plantillas").fetchall() == [("Leer paper",)]
+
+
+def test_una_base_nueva_no_deja_copia(ruta: Path) -> None:
+    Almacen(ruta)
+    assert not list(ruta.parent.glob("*.bak"))
+
+
+def test_migrar_dos_veces_no_duplica(ruta: Path) -> None:
+    base_v1(ruta)
+    Almacen(ruta)
+    assert len(Almacen(ruta).listar(Plantilla)) == 1
+
+
+def test_una_migracion_que_falla_no_deja_nada_a_medias(
+    ruta: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base_v1(ruta)
+    monkeypatch.setattr(
+        modulo, "_MIGRACION_V2", (*modulo._MIGRACION_V2[:-1], "ESTO NO ES SQL")
+    )
+    with pytest.raises(sqlite3.OperationalError):
+        Almacen(ruta)
+    with closing(sqlite3.connect(ruta)) as conexion:
+        assert conexion.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conexion.execute("SELECT COUNT(*) FROM recurrentes").fetchone()[0] == 2
+
+
+def test_un_id_de_recurrente_borrado_antes_de_migrar_no_se_reutiliza(ruta: Path) -> None:
+    base_v1(ruta)
+    with closing(sqlite3.connect(ruta)) as conexion, conexion:
+        conexion.execute("DELETE FROM recurrentes WHERE id = 5")
+    nueva = Almacen(ruta).guardar(Recurrente(nombre="Nueva", duracion=1, dias_semana={0}))
+    assert nueva.id > 5
+
+
+def test_una_plantilla_y_una_recurrente_no_se_pisan(base: Almacen) -> None:
+    plantilla = base.guardar(Plantilla(nombre="Leer", duracion=2))
+    assert not base.borrar(Recurrente, plantilla.id)
+    with pytest.raises(ValueError, match="no existe el id"):
+        base.guardar(Recurrente(id=plantilla.id, nombre="x", duracion=1, dias_semana={0}))
+    assert base.listar(Plantilla) == [plantilla]
+
+
 # --- CRUD --------------------------------------------------------------------
 
 

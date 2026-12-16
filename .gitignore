@@ -11,3 +11,4 @@ datos/*.db
 datos/*.db-journal
 datos/*.db-wal
 datos/*.db-shm
+datos/*.bak
