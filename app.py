@@ -14,6 +14,7 @@ import streamlit as st
 
 import interfaz_datos
 import interfaz_dia
+import interfaz_plan
 from planificador import presentacion as vista
 from planificador import rutina
 from planificador.almacen import Almacen
@@ -108,10 +109,15 @@ def al_rearmar() -> None:
 
 def seccion_plan(umbral: float) -> None:
     resultado = estado.get("resultado")
-    if resultado is None:
+    guardado = interfaz_plan.leer()
+    if resultado is None and guardado is None:
         st.info("Pulsa «Planificar» en la barra lateral para armar el plan.")
         return
-    dia, ejecucion, riesgo = resultado["dia"], resultado["ejecucion"], resultado["riesgo"]
+    interfaz_plan.barra(resultado, guardado)
+    if resultado is None:
+        dia, ejecucion, riesgo = interfaz_plan.como_resultado(guardado)
+    else:
+        dia, ejecucion, riesgo = resultado["dia"], resultado["ejecucion"], resultado["riesgo"]
     plan = ejecucion.plan
     linea = (
         f"{vista.NOMBRES_SOLVER[ejecucion.solver]} · {plan.estado}: {ESTADOS[plan.estado]}"
@@ -329,6 +335,8 @@ def principal() -> None:
         help="El mismo día da siempre el mismo plan. Tarda algo más.",
     )
     planificar = lateral.button("Planificar", type="primary", key="planificar")
+    # El botón de la pestaña «Plan» lo pide desde su callback.
+    planificar = estado.pop("volver_a_planificar", False) or planificar
 
     try:
         dia = vista.con_modo_reproducible(vista.validar(estado.datos), reproducible)
