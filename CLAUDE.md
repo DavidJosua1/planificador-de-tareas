@@ -313,15 +313,39 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
 ### Regla común de las fases 7 a 9
 La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m planificador <dia.json>` y los experimentos dan lo mismo que antes, sin necesitar base de datos. Los tests existentes siguen pasando sin modificar sus aserciones. Las fases nuevas se construyen alrededor de `Dia` y `resolver_dia`, no dentro de los solvers.
 
-### Fase 7 — Persistencia (pendiente)
+### Fase 7 — Persistencia (en curso)
+
+**Orden de trabajo** (revisado tras probar la interfaz del paso 3):
+
+1. ✅ Paso 1: `almacen.py`.
+2. ✅ Paso 2: `rutina.py`.
+3. ✅ Paso 3: primera versión de las pestañas y de "Mi día".
+4. **Etapa A — usabilidad**:
+   - "Clases" pasa a ser **Eventos fijos**, con vigencia (desde/hasta) opcional. Un evento puede contar como descanso (almuerzo): como los eventos cuentan como trabajo para el tope, ese llega al día como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers;
+   - plantillas y recurrentes se unen en **Tareas guardadas**, con repetición (nunca o días de la semana) y horario (fijo, flexible u opcional). Las opcionales son sugerencias del día que se agregan ajustando la hora. La migración conserva lo ya guardado;
+   - los campos de ventana, vigencia y plazo solo aparecen con su casilla marcada; sin selectores de una sola opción;
+   - seleccionar una fila de la tabla abre su edición;
+   - "Agregar tarea" permite partir de una tarea guardada;
+   - **las tareas agregadas a mano nunca se borran** al rearmar el día, cambiar de fecha o de origen ni reiniciar la app: se guardan por fecha. Si chocan con lo guardado, se avisa.
+5. **Etapa B — días guardados y calendario**:
+   - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver;
+   - vista semanal con eventos fijos, tareas guardadas y planes. La librería (Altair o `streamlit-calendar`) la decide el usuario tras la evaluación; no se instala nada antes.
+6. **Etapa C — exportar a Google Calendar**: archivo `.ics` de un día o una semana, con recordatorios, escrito con la biblioteca estándar. Antes de construir la interfaz se comprueba con una importación real si Google respeta los `VALARM` (su documentación no lo dice). La sincronización por API queda fuera.
+7. **Paso 4**: "Marcar como hecha".
+8. **Paso 5**: conexión con `aprendizaje.py`.
+
+**Alcance y decisiones**
+
 - SQLite con `sqlite3` de la biblioteca estándar, sin dependencias nuevas. La base es local, fuera de git; su ruta es `datos/planificador.db` o la de la variable de entorno `PLANIFICADOR_BD`. Los tests usan una temporal.
-- Se guardan: plantillas de tareas, tareas recurrentes (días de la semana), horario fijo semanal de clases y tareas hechas con su duración real.
-- Armar un día: dada una fecha, las recurrentes y las clases que le tocan producen un día en el mismo formato de los JSON, que valida `Dia`.
+- Se guardan: tareas guardadas, eventos fijos semanales, tareas agregadas a mano por fecha, planes de días concretos y tareas hechas con su duración real.
+- Armar un día: dada una fecha, las tareas guardadas y los eventos fijos que le tocan producen un día en el mismo formato de los JSON, que valida `Dia`.
 - Las tareas hechas son el historial de `aprendizaje.py`: sus factores llegan a `corregir_duraciones` y a `simular_riesgo`. Se guarda siempre la duración **estimada original**, nunca la corregida, para que el factor no se aplique sobre sí mismo.
 - Si la corrección haría pasar una tarea del tope de 3 h, esa tarea se planifica con su duración estimada y se muestra un aviso; el riesgo sigue usando el factor completo. **Es temporal**: en la fase 8 la tarea se partirá en bloques de máximo 3 h.
-- Interfaz: pestañas para gestionar plantillas, recurrentes, horario e historial, y un botón "Marcar como hecha" que pide la duración real.
+- Interfaz: pestañas para gestionar lo guardado y el historial, y un botón "Marcar como hecha" que pide la duración real.
 - **Aceptación**:
-  - lo guardado sigue ahí tras reiniciar la app;
+  - lo guardado sigue ahí tras reiniciar la app, incluidas las tareas agregadas a mano;
+  - un evento que cuenta como descanso corta una racha de trabajo;
+  - un plan guardado se vuelve a abrir idéntico;
   - armar un lunes incluye las recurrentes y clases del lunes y ninguna de otro día;
   - marcar la misma tarea dos veces deja un solo registro, y se puede deshacer;
   - con `min_registros_factor` tareas hechas de una categoría, el siguiente plan y su riesgo usan el factor aprendido; con menos, no cambia nada;
@@ -371,4 +395,4 @@ streamlit run app.py
 
 ## Fuera de alcance (versión 1)
 
-Varios usuarios, ubicaciones y traslados, agrupación por contexto, entrada en lenguaje natural con LLM, aprendizaje automático de pesos, integración con Google Calendar y app móvil. La planificación semanal y mensual entra con la fase 8.
+Varios usuarios, ubicaciones y traslados, agrupación por contexto, entrada en lenguaje natural con LLM, aprendizaje automático de pesos, sincronización con Google Calendar por API y app móvil. La planificación semanal y mensual entra con la fase 8, y la exportación a `.ics`, con la fase 7.
