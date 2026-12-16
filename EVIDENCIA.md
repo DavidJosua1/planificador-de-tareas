@@ -36,7 +36,7 @@ Los tiempos son de este equipo.
 
 | Comando | Qué hace | Tarda |
 |---|---|---|
-| `pytest` | Los 3029 tests de la suite normal (2987 pasan, 42 se omiten por "día sin plan") | 2 a 5 min |
+| `pytest` | Los 3368 tests de la suite normal (3326 pasan, 42 se omiten por "día sin plan"), al cierre de la fase 7 | 2 a 5 min |
 | `pytest -v -rs` | Igual, con el nombre de cada test; así se hizo `tests.txt` | 2 a 3 min |
 | `pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests/test_bellman_ford.py` | Una muestra de algoritmos del curso (866 tests) | 13 s |
 

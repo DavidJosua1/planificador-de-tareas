@@ -95,6 +95,11 @@ planificador/
 │   ├── rutina.py               # arma el día de una fecha con lo guardado y lo cambiado a mano; calcula las sugerencias
 │   ├── replanificacion.py      # replanificación estable con AddHint y tareas fijadas a mano
 │   ├── dias_guardados.py       # mover, quitar, soltar y devolver tareas de un plan guardado
+│   ├── semana.py               # qué hay en cada día de una semana y su gráfico de calendario
+│   ├── hechas.py               # marcar una tarea como hecha, con sus minutos reales
+│   ├── duraciones.py           # resolver un día con las duraciones aprendidas
+│   ├── calendario_ics.py       # exportar un día o una semana a .ics, con VALARM
+│   ├── importar_ics.py         # leer un .ics o la dirección iCal de Google; proponer y aplicar
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija
 ├── tests/
@@ -113,7 +118,12 @@ planificador/
 ├── app.py                      # interfaz Streamlit: solo widgets y estado
 ├── interfaz_dia.py             # pestaña Día: filas, diálogos y alcance (solo hoy o todos los días)
 ├── interfaz_plan.py            # pestaña Plan: guardar, reabrir y editar el plan de una fecha
-└── interfaz_datos.py           # pestañas de tareas frecuentes, eventos fijos e historial
+├── interfaz_semana.py          # vista «Semana» dentro de la pestaña Plan
+├── interfaz_hechas.py          # botón y diálogo «Marcar como hecha»
+├── interfaz_calendario.py      # diálogos de exportar e importar calendario
+├── interfaz_datos.py           # pestañas de tareas frecuentes, eventos fijos e historial
+├── DECISIONES.md               # decisiones tomadas en el trabajo autónomo y lo pendiente
+└── docs/                       # capturas, .ics de prueba
 ```
 
 ## Convenciones del dominio
@@ -316,7 +326,7 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
 ### Regla común de las fases 7 a 9
 La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m planificador <dia.json>` y los experimentos dan lo mismo que antes, sin necesitar base de datos. Los tests existentes siguen pasando sin modificar sus aserciones. Las fases nuevas se construyen alrededor de `Dia` y `resolver_dia`, no dentro de los solvers.
 
-### Fase 7 — Persistencia (en curso)
+### Fase 7 — Persistencia ✅ (completada)
 
 **Orden de trabajo** (revisado tras probar la interfaz del paso 3):
 
@@ -350,17 +360,17 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
      - **tests**: al reemplazar las tablas de la pestaña Día por filas, en 10 aserciones existentes (8 que leían las tablas y 2 que leían todos los menús «⋯» de la página) **solo cambió de dónde leen los tests, no los valores esperados**. Los helpers que llenan formularios se adaptaron para abrir el diálogo.
    - ✅ **A6**: las tareas frecuentes **opcionales** aparecen como sugerencias del día (las que no tienen días, todos los días), ordenadas por prioridad, **5 como máximo** y un "Ver todas" si hay más. Al agregar una se ajusta la duración y se elige entre "Que el planificador elija la hora" y "Elegir yo la hora"; la hora elegida se rechaza si choca o rompe el tope. Lo agregado lleva el id `sugerida-<id>`. Las demás tareas frecuentes se agregan con "Agregar tarea → Partir de una tarea frecuente". El botón temporal "Agregar al día" ya no existe.
 5. **Etapa B — días guardados y calendario**:
-   - ✅ **B1 — días guardados** (**lo siguiente es B2**):
+   - ✅ **B1 — días guardados**:
      - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver ni simular;
      - editar un plan ya resuelto: mover una tarea a otra hora o quitarla. La tarea movida queda **fijada (📌)**, el resto del día se replanifica alrededor con `replanificacion.py` y el resultado se guarda. Si el cambio dejaría otra tarea fuera, se pide confirmación antes;
      - una fijada manda sobre su ventana (se avisa), pero no sobre eventos, pausas, otras fijadas, tope, plazo duro ni dependencias. Entra a CP-SAT como obligatoria con un solo inicio; **no es lo mismo que una tarea ya empezada** (`fijas`);
      - «Quitar del plan» no borra la tarea del día y se puede devolver;
      - si el día es hoy, lo que ya empezó no se toca; el plan de un día pasado no se edita;
      - si el día cambió después de guardar, el plan se ve con un aviso y **no se puede editar** hasta pulsar «Volver a planificar», que conserva fijadas y quitadas (una fijada que ya no cabe se suelta, con aviso). «Planificar» de la barra lateral sigue siendo desde cero.
-   - **B2 — vista semanal** con eventos fijos, tareas frecuentes y planes. Se hace con **Altair** (decidido por el usuario), sin dependencias nuevas.
-6. **Paso 4**: "Marcar como hecha". Se debe poder usar desde la vista del día y desde la vista semanal de B2.
-7. **Paso 5**: conexión con `aprendizaje.py`.
-8. **Etapa C — exportar a Google Calendar**: archivo `.ics` de un día o una semana, con recordatorios, escrito con la biblioteca estándar. Antes de construir la interfaz se comprueba con una importación real si Google respeta los `VALARM` (su documentación no lo dice). La sincronización por API queda fuera.
+   - ✅ **B2 — vista semanal** con Altair. Es una vista de la pestaña Plan (selector «Día | Semana»), no una pestaña nueva: un test fija las seis pestañas. Pulsar un día abre su plan.
+6. ✅ **Paso 4**: "Marcar como hecha" desde la pestaña Día y desde la vista semanal. Marcar algo como hecho no desactualiza el plan guardado, y al editarlo lo hecho conserva su hora. Esquema 5: `hechas.inicio` y la tabla `ajustes`.
+7. ✅ **Paso 5**: `duraciones.py` conecta el historial con `aprendizaje.py`, solo en «Mi día» y con el interruptor «Usar duraciones aprendidas». Si la corrección no cabe (tope, ventana o plazo duro), la tarea usa su estimación y se avisa. El plan guardado conserva `estimadas` y `factores`.
+8. ✅ **Etapa C — Google Calendar sin API**: exportar `.ics` con `VALARM` e importar desde un `.ics` o desde la dirección secreta iCal, siempre con vista previa. **Pendiente del usuario:** comprobar con una importación real si Google respeta los `VALARM` (instrucciones en `DECISIONES.md`, D6). La sincronización por API queda fuera.
 
 **Alcance y decisiones**
 
