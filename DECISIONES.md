@@ -20,3 +20,9 @@ Cada entrada dice el contexto, las alternativas, qué se eligió y por qué. Lo 
 - **Alternativas:** reducir el selector a dos opciones y mover "opcional" a una casilla; renombrar solo las dos.
 - **Elegí:** renombrar flexible y fijo; "Opcional: la agregas tú cuando quieras" queda igual.
 - **Por qué:** no es una forma de elegir la hora, sino de decidir si la tarea entra, y las sugerencias dependen de ella.
+
+### D3. La semana es una vista de la pestaña Plan, no una pestaña nueva
+- **Contexto:** B2 necesita un sitio. Un test existente fija las seis pestañas exactas, y la regla común prohíbe cambiar sus aserciones.
+- **Alternativas:** agregar la pestaña y editar el test; ponerla en la barra lateral; un selector "Día | Semana" dentro de Plan.
+- **Elegí:** el selector dentro de Plan.
+- **Por qué:** no toca el test, es el patrón de Google Calendar y deja la semana junto al plan que abre. Por lo mismo, importar y exportar calendario y las propuestas van como botones con diálogo, no como pestañas.

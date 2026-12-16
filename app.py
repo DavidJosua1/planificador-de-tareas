@@ -15,6 +15,7 @@ import streamlit as st
 import interfaz_datos
 import interfaz_dia
 import interfaz_plan
+import interfaz_semana
 from planificador import presentacion as vista
 from planificador import rutina
 from planificador.almacen import Almacen
@@ -60,6 +61,13 @@ def cargar(origen: str, fecha: date | None = None) -> None:
     estado.version = estado.get("version", 0) + 1  # reinicia los widgets del día
     for clave in ("resultado", "comparacion", "dialogo"):
         estado.pop(clave, None)
+
+
+def abrir_en_plan(fecha: date) -> None:
+    """Abre esa fecha de «Mi día» en la pestaña «Plan»."""
+    estado.origen = MI_DIA
+    cargar(MI_DIA, fecha)
+    estado.vista_plan = "Día"
 
 
 def al_cambiar_de_dia() -> None:
@@ -392,7 +400,14 @@ def principal() -> None:
         interfaz_dia.seccion_sugerencias()
         interfaz_dia.seccion_eventos(dia)
     with pestana_plan:
-        seccion_plan(umbral)
+        estado.setdefault("vista_plan", "Día")
+        vista_plan = st.segmented_control(
+            "Vista", ["Día", "Semana"], key="vista_plan", label_visibility="collapsed"
+        )
+        if vista_plan == "Semana":
+            interfaz_semana.mostrar(abrir_en_plan)
+        else:
+            seccion_plan(umbral)
     with pestana_algoritmos:
         seccion_algoritmos(dia)
     for pestana, nombre in zip(pestanas_de_datos, interfaz_datos.SECCIONES):
