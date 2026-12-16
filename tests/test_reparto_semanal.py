@@ -274,3 +274,34 @@ def test_al_mover_otra_las_partes_hechas_se_quedan(partida: Almacen) -> None:
     nuevo = dg.mover(guardado, "recurrente-2", libre, hechas={"recurrente-1"})
     despues = {x.id_tarea: x.inicio for x in nuevo.plan.asignaciones if "parte" in x.id_tarea}
     assert despues == antes
+
+
+def test_lo_que_falla_por_primera_vez_en_el_ultimo_intento_tambien_se_informa(
+    a: Almacen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from planificador.modelos import Asignacion, Plan
+
+    fallos = 0
+
+    def planificador_diario(fecha, datos, *_):
+        nonlocal fallos
+        puestas = []
+        for t in datos["tareas"]:
+            if t["nombre"] == "Tesis":  # no cabe ningún día
+                fallos += 1
+            elif fallos < rs.INTENTOS:  # la otra deja de caber justo al final
+                puestas.append(Asignacion(id_tarea=t["id"], inicio=0, fin=t["duracion"]))
+        return modulo.PlanGuardado(
+            datos=datos, dia=Dia.model_validate(datos),
+            plan=Plan(estado="FEASIBLE", asignaciones=puestas), riesgo={}, solver="edf", segundos=0,
+        )
+
+    monkeypatch.setattr(rs, "_resolver_dia", planificador_diario)
+    monkeypatch.setattr(rs, "capacidad", lambda datos: 6)
+    nueva(a, "Tesis", 6, prioridad=5)
+    nueva(a, "Informe", 6, prioridad=1)
+    p = proponer(a, horizonte=20, detalle=20)
+    for fecha, tareas in p.bloques.items():
+        programadas = {x.id_tarea for x in p.planes[fecha].plan.asignaciones}
+        assert {t["id"] for t in tareas} <= programadas
+    assert p.fuera.keys() == {"Tesis", "Informe"}

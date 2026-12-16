@@ -36,9 +36,12 @@ Los tiempos son de este equipo.
 
 | Comando | Qué hace | Tarda |
 |---|---|---|
-| `pytest` | Los 3723 tests de la suite normal (3681 pasan, 42 se omiten), al cierre de la fase 8 | 2 a 5 min |
+| `pytest` | Los 3786 tests de la suite normal (3744 pasan, 42 se omiten), al cierre de la fase 9 | 2 a 5 min |
 | `pytest -v -rs` | Igual, con el nombre de cada test; así se hizo `tests.txt` | 2 a 3 min |
 | `pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests/test_bellman_ford.py` | Una muestra de algoritmos del curso (866 tests) | 13 s |
+
+Los algoritmos del curso están explicados, con pseudocódigo, tests y guion de
+exposición, en [`docs/ALGORITMOS.md`](docs/ALGORITMOS.md).
 
 El reparto de la semana se compara con First Fit Decreasing con
 `python -m experimentos.reparto --rapido` (unos 10 s); los CSV quedan en

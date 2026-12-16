@@ -12,10 +12,11 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+from itertools import count
 from math import floor
 from typing import Any
 
-from planificador import dias_guardados, duraciones, riesgo_semana, rutina
+from planificador import dias_guardados, duraciones, preferencias, riesgo_semana, rutina
 from planificador.almacen import Almacen, Pendiente, PlanGuardado
 from planificador.ejecucion import con_modo_reproducible
 from planificador.macro import DiaMacro, TareaMacro, partir, resolver_macro
@@ -135,6 +136,7 @@ def _resolver_dia(
     if guardado is not None:
         # Conserva lo que el usuario fijó o quitó en ese plan.
         return dias_guardados.volver_a_planificar(guardado, dia, datos, hoy, factores)
+    dia = preferencias.aplicar(dia, preferencias.vigentes(almacen))
     r = duraciones.resolver(dia, factores, solver, 200_000, partir=True)
     return PlanGuardado(
         datos=datos, dia=r.dia, plan=r.ejecucion.plan, riesgo=r.riesgo, solver=solver,
@@ -204,7 +206,8 @@ def proponer(
         return sin_bloques[fecha]
 
     fallos: dict[str, str] = {}
-    for intento in range(INTENTOS + 1):
+    # Termina: pasados los reintentos, cada vuelta con fallos deja fuera alguna tarea.
+    for intento in count():
         activas = [t for t in tareas if t.id not in fallos]
         reparto = resolver_macro(activas, dias, prohibidos)
         bloques: dict[date, list[dict[str, Any]]] = {}
@@ -240,7 +243,7 @@ def proponer(
 
         if not nuevos_prohibidos:
             break
-        if intento == INTENTOS - 1:
+        if intento >= INTENTOS - 1:
             for clave, fecha in nuevos_prohibidos:
                 fallos[clave] = (
                     f"se probó en varios días y, al armar el {fecha:%d/%m} en detalle, "

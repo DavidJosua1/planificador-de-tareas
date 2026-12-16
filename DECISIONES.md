@@ -5,7 +5,14 @@ Cada entrada dice el contexto, las alternativas, qué se eligió y por qué. Lo 
 
 ## Pendiente
 
-(se completa al final)
+Ordenado por importancia.
+
+1. **Comprobar si Google Calendar respeta los recordatorios del `.ics`.** Necesita tu cuenta. Los pasos están en D6 y el archivo, en `docs/prueba-recordatorios.ics`.
+2. **Probar la importación con tu dirección secreta real.** El código y sus tests están, pero nunca se descargó nada de Google (ver D7). El camino por archivo `.ics` sí se probó en el navegador.
+3. **Un rechazo no se puede deshacer desde la interfaz.** Ni "No sugerir" en un hábito ni "Rechazar" en la semana propuesta tienen todavía un botón para recuperarlos. La función existe para hábitos (`habitos.olvidar_rechazos`); falta decidir dónde ponerla.
+4. **"Planificar la semana" y "Proponer mi semana" se parecen.** El primero reparte solo las tareas para repartir, a 28 días; el segundo propone 7 días, con hábitos, uno por uno. Funcionan, pero conviene que los uses y decidas si deberían ser un solo botón.
+5. **Revisar qué aprende cada edición** (D11). Es una heurística razonable, sin datos tuyos detrás.
+6. **La probabilidad de la semana solo se calcula si todos los bloques nuevos de la tarea caen en los 7 días con hora.** Más allá no se muestra ninguna, en vez de inventarla.
 
 ## Decisiones
 
@@ -75,3 +82,13 @@ Cada entrada dice el contexto, las alternativas, qué se eligió y por qué. Lo 
 
 ### D10. Partir en bloques reemplaza la opción A
 - **Elegí:** si la duración aprendida pasa de 3 h, la tarea del día se planifica como "Nombre (1 de 2)" y "Nombre (2 de 2)", con la segunda después de la primera. Marcarla como hecha marca ambas. La opción A queda solo para cuando tampoco se puede partir (su ventana o su plazo duro no lo permiten).
+
+### D11. Las preferencias sí ajustan pesos
+- **Contexto:** la fase 9 original en CLAUDE.md decía "sin ajustar los pesos del objetivo". El encargo pide explícitamente aprender "con un promedio móvil exponencial sobre los pesos, con límites".
+- **Elegí:** lo que dice el encargo, por ser posterior. Solo se ajustan tres pesos (energía, prioridad y descanso), con α = 0,15 y acotados a entre la mitad y el doble; la energía nunca pesa menos que la prioridad. Solo se aprende de cambios que llegaste a guardar, solo afecta a "Mi día" y a la semana, se ve en pantalla, se puede apagar y se puede olvidar.
+- **Qué enseña cada edición:** mover a una hora de más o menos energía mueve el peso de la energía; moverla antes o después, el de la prioridad; quitar algo que formaba parte de 2 h o más seguidas sube el del descanso. Fijar es parte de mover.
+- **Para revisar:** esta correspondencia es una heurística razonable, no algo medido con datos tuyos.
+
+### D12. Qué es un hábito y qué hace la propuesta
+- **Elegí:** algo es un hábito de los martes si lo marcaste como hecho en 3 o más de los últimos 6 martes, con el mismo nombre (sin contar mayúsculas ni tildes). La propuesta cubre los 7 días desde mañana y junta hábitos y bloques de las tareas para repartir. Lo aprobado se comprueba de uno en uno con el planificador diario: lo que no cabe o dejaría algo fuera no se guarda, y se dice por qué. Un rechazo vale para ese elemento en esa fecha; "No sugerir" silencia el hábito entero. Dos correcciones seguidas de la duración o del día al mismo valor cambian la siguiente propuesta.
+- **Alternativas:** marcar todo como aprobado por defecto (menos clics, pero contradice "el sistema propone y yo apruebo"); usar un modelo estadístico más fino (menos explicable).

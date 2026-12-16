@@ -17,10 +17,11 @@ import interfaz_calendario
 import interfaz_dia
 import interfaz_hechas
 import interfaz_plan
+import interfaz_propuestas
 import interfaz_reparto
 import interfaz_semana
 from planificador import presentacion as vista
-from planificador import duraciones, rutina
+from planificador import duraciones, preferencias, rutina
 from planificador.almacen import Almacen
 from planificador.ejecucion import (
     AVISO_REPRODUCIBLE_CORTADO,
@@ -76,6 +77,7 @@ def acciones_de_la_semana(dias: list) -> None:
     interfaz_hechas.boton_de_semana(dias)
     interfaz_calendario.botones(dias)
     interfaz_reparto.seccion()
+    interfaz_propuestas.seccion()
 
 
 def al_cambiar_de_dia() -> None:
@@ -111,6 +113,16 @@ def sincronizar_mi_dia() -> tuple[list[str], bool]:
         estado.datos = nuevo
         estado.version += 1
     return avisos, hay_quitados
+
+
+def preferencias_vigentes() -> dict[str, float]:
+    """Los pesos aprendidos de tus cambios. Solo en «Mi día»: los ejemplos no cambian."""
+    if estado.origen != MI_DIA:
+        return preferencias.neutras()
+    try:
+        return preferencias.vigentes(Almacen())
+    except interfaz_datos.ERRORES:
+        return preferencias.neutras()
 
 
 def factores_de_la_semana(factores: dict[str, float]) -> dict[str, float]:
@@ -397,7 +409,11 @@ def principal() -> None:
     )
 
     # Un plan calculado con otros datos, otro solver u otro modo ya no vale.
-    clave = (vista.a_json(estado.datos), solver, reproducible, tuple(sorted(factores.items())))
+    pesos = preferencias_vigentes()
+    clave = (
+        vista.a_json(estado.datos), solver, reproducible,
+        tuple(sorted(factores.items())), tuple(sorted(pesos.items())),
+    )
     if estado.get("resultado", {}).get("clave", clave) != clave:
         del estado.resultado
 
@@ -414,7 +430,8 @@ def principal() -> None:
         else:
             with st.spinner("Planificando..."):
                 calculado = duraciones.resolver(
-                    dia, factores, solver, vista.LIMITE_NODOS_COMPARACION, partir=True
+                    preferencias.aplicar(dia, pesos), factores, solver,
+                    vista.LIMITE_NODOS_COMPARACION, partir=True,
                 )
             estado.resultado = {
                 "clave": clave,
@@ -447,6 +464,7 @@ def principal() -> None:
     interfaz_hechas.mostrar_dialogo()
     interfaz_calendario.mostrar_dialogo()
     interfaz_reparto.mostrar_dialogo(factores_de_la_semana(factores))
+    interfaz_propuestas.mostrar_dialogo(factores_de_la_semana(factores))
     for pestana, nombre in zip(pestanas_de_datos, interfaz_datos.SECCIONES):
         with pestana:
             interfaz_datos.mostrar(nombre)
