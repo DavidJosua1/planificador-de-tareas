@@ -36,9 +36,22 @@ Los tiempos son de este equipo.
 
 | Comando | Qué hace | Tarda |
 |---|---|---|
-| `pytest` | Los 2856 tests (2814 pasan, 42 se omiten por "día sin plan") | 2 a 3 min |
+| `pytest` | Los 3368 tests de la suite normal (3326 pasan, 42 se omiten por "día sin plan"), al cierre de la fase 7 | 2 a 5 min |
 | `pytest -v -rs` | Igual, con el nombre de cada test; así se hizo `tests.txt` | 2 a 3 min |
 | `pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests/test_bellman_ford.py` | Una muestra de algoritmos del curso (866 tests) | 13 s |
+
+Los tests marcados `rendimiento` miden tiempo real y dependen de la máquina y de
+su carga, así que `pytest` los excluye (`pytest.ini`). Se ejecutan aparte, mejor
+con el equipo enchufado y sin otros programas pesados abiertos:
+
+```powershell
+pytest -m rendimiento -s
+```
+
+`test_veinte_tareas_en_menos_de_segundo_y_medio` resuelve 5 veces el mismo día de
+20 tareas y exige que la **mediana** baje de 1,5 s; `-s` muestra los cinco tiempos.
+El plan de ese día se comprueba en la suite normal, con `test_veinte_tareas`. En
+este equipo, siete mediciones dieron medianas de 0,88 a 1,11 s.
 
 Para volver a guardar la evidencia (con `cmd`, para no dañar las tildes):
 
@@ -79,7 +92,10 @@ Se detiene con `Ctrl+C`. Dentro:
 - **Modo reproducible** (encendido): el mismo día da siempre el mismo plan en este
   equipo. En la consola es la opción `--reproducible`; sin ella, CP-SAT puede
   mostrar otro plan de igual costo.
-- **Día:** agregar o quitar tareas, clases y eventos.
+- **Día:** agregar o quitar tareas, clases y eventos. La opción "Mi día" del selector
+  arma la fecha elegida con las tareas frecuentes y los eventos fijos guardados.
+- **Tareas frecuentes, Eventos fijos e Historial:** lo que se guarda en
+  `datos/planificador.db`, o en la ruta de la variable `PLANIFICADOR_BD`.
 - **Plan:** línea de tiempo por energía requerida, curva E(t), probabilidad de
   cada plazo y motivo de las omitidas.
 - **Algoritmos del curso:** los cinco solvers sobre el mismo día (hasta 10

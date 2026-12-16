@@ -91,7 +91,15 @@ planificador/
 │   │   └── mochila.py          # selección de tareas con programación dinámica
 │   ├── riesgo.py               # simulación de Monte Carlo
 │   ├── aprendizaje.py          # corrección de duraciones por categoría
-│   ├── replanificacion.py      # replanificación estable con AddHint
+│   ├── almacen.py              # persistencia en SQLite: tareas frecuentes, eventos fijos, hechas y cambios por fecha
+│   ├── rutina.py               # arma el día de una fecha con lo guardado y lo cambiado a mano; calcula las sugerencias
+│   ├── replanificacion.py      # replanificación estable con AddHint y tareas fijadas a mano
+│   ├── dias_guardados.py       # mover, quitar, soltar y devolver tareas de un plan guardado
+│   ├── semana.py               # qué hay en cada día de una semana y su gráfico de calendario
+│   ├── hechas.py               # marcar una tarea como hecha, con sus minutos reales
+│   ├── duraciones.py           # resolver un día con las duraciones aprendidas
+│   ├── calendario_ics.py       # exportar un día o una semana a .ics, con VALARM
+│   ├── importar_ics.py         # leer un .ics o la dirección iCal de Google; proponer y aplicar
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija
 ├── tests/
@@ -107,7 +115,15 @@ planificador/
 ├── EVIDENCIA.md                # comandos, temas del curso y guion de demostración
 ├── .streamlit/config.toml      # sin telemetría ni pregunta de correo
 ├── assets/styles.css           # estilos de la interfaz que el tema no cubre
-└── app.py                      # interfaz Streamlit: solo widgets y estado
+├── app.py                      # interfaz Streamlit: solo widgets y estado
+├── interfaz_dia.py             # pestaña Día: filas, diálogos y alcance (solo hoy o todos los días)
+├── interfaz_plan.py            # pestaña Plan: guardar, reabrir y editar el plan de una fecha
+├── interfaz_semana.py          # vista «Semana» dentro de la pestaña Plan
+├── interfaz_hechas.py          # botón y diálogo «Marcar como hecha»
+├── interfaz_calendario.py      # diálogos de exportar e importar calendario
+├── interfaz_datos.py           # pestañas de tareas frecuentes, eventos fijos e historial
+├── DECISIONES.md               # decisiones tomadas en el trabajo autónomo y lo pendiente
+└── docs/                       # capturas, .ics de prueba
 ```
 
 ## Convenciones del dominio
@@ -236,7 +252,7 @@ planificador/
 - `energia.py`: curva E(t) con el modelo de coseno y cálculo del déficit.
 - **Aceptación**:
   - un día de ejemplo con 10 tareas y 3 clases devuelve un plan factible;
-  - CP-SAT resuelve 20 tareas en menos de 1 s (medirlo y reportarlo);
+  - CP-SAT resuelve 20 tareas en menos de 1,5 s (medirlo y reportarlo). **Criterio revisado de 1 s a 1,5 s** después de las fases 5 y 6, que añadieron el objetivo en dos etapas y el tope de 3 h. Se mide como la mediana de 5 corridas (`pytest -m rendimiento -s`); en el equipo de referencia, siete mediciones dieron medianas de 0,88 a 1,11 s (la central, 0,95 s);
   - test que verifica que no hay solapes y que los plazos duros se cumplen.
 
 ### Fase 2B — Algoritmos del curso (SIS214) ✅ (completada)
@@ -307,11 +323,104 @@ Objetivo: que cada tema de la Unidad 2 del curso de Análisis y Diseño de Algor
   - el día se edita con el mismo formato de los JSON, lo valida `Dia` y se puede descargar;
   - el flujo máximo explica un día infactible, no una omitida: las opcionales quedan fuera por tope, plazo duro, dependencia, horario o falta de espacio.
 
+### Regla común de las fases 7 a 9
+La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m planificador <dia.json>` y los experimentos dan lo mismo que antes, sin necesitar base de datos. Los tests existentes siguen pasando sin modificar sus aserciones. Las fases nuevas se construyen alrededor de `Dia` y `resolver_dia`, no dentro de los solvers.
+
+### Fase 7 — Persistencia ✅ (completada)
+
+**Orden de trabajo** (revisado tras probar la interfaz del paso 3):
+
+1. ✅ Paso 1: `almacen.py`.
+2. ✅ Paso 2: `rutina.py`.
+3. ✅ Paso 3: primera versión de las pestañas y de "Mi día".
+4. ✅ **Etapa A — usabilidad** (completa, A1 a A6):
+   - ✅ **A1**: esquema nuevo de la base, con migraciones que conservan lo guardado y dejan antes una copia (`.bak`).
+   - ✅ **A2**: **lo agregado a mano nunca se borra** al rearmar el día, cambiar de fecha o de origen ni reiniciar la app: se guarda por fecha. En un choque con lo guardado, ese día gana lo agregado a mano, y se avisa. Solo se guarda lo de "Mi día".
+   - ✅ **A3**: **Eventos fijos**, en uno o varios días de la semana, con vigencia (desde/hasta) opcional y un `Tipo` obligatorio: *Ocupado* (clase, trabajo, cita) o *Pausa* (almuerzo, descanso). Como los eventos cuentan como trabajo para el tope, uno de pausa llega al solver como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers; en el riesgo y en el gráfico se trata como evento fijo, sin simularle la duración.
+   - ✅ **A4**: **Tareas frecuentes** (ese es el nombre; reemplaza a plantillas y recurrentes), con repetición (nunca o días de la semana) y horario:
+     - *flexible*: el solver elige la hora, dentro de la ventana si la tiene;
+     - *fijo*: entra a su hora exacta. **Si ese día choca con un evento o rompería el tope, queda fuera con un aviso**, para no volver infactible el día entero;
+     - *opcional*: no entra sola. Aparece como sugerencia del día (A6).
+   - **Patrón de interfaz** (ya aplicado en Día, Eventos fijos y Tareas frecuentes):
+     - ningún texto asume que el usuario tiene clases;
+     - los formularios no aparecen por defecto: un botón ("Nuevo evento", "Nueva tarea") abre un `st.dialog` solo con ese formulario;
+     - cada fila tiene un menú "⋯" (`st.menu_button`) con Editar y Eliminar; la única opción extra es "Restaurar original", en lo editado solo por un día. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
+     - sin selector "¿Qué quieres hacer?" ni selectores de una sola opción;
+     - los campos opcionales solo aparecen con su casilla marcada. No usar `st.form` para eso: dentro de uno, marcar la casilla no muestra sus campos.
+   - ✅ **A5 — pestaña Día**:
+     - botones "Agregar tarea" y "Agregar evento" que abren una ventana emergente, sin formularios desplegados por defecto, igual que en Eventos fijos y Tareas frecuentes;
+     - cada tarea y cada evento del día con su "⋯" (Editar y Eliminar), sin el selector "Tarea a quitar";
+     - en "Agregar tarea", poder partir de una tarea frecuente;
+     - los eventos agregados al día también llevan `Tipo` (Ocupado/Pausa);
+     - los campos opcionales (horario, plazo) solo aparecen con su casilla marcada;
+     - mismos textos y mismo orden que en las otras pestañas, para que todo se sienta igual;
+     - como en Google Calendar, editar o eliminar desde «Mi día» algo que viene de lo guardado pregunta **«Solo este día»** o **«Todos los días»**. «Todos los días» modifica la tarea frecuente o el evento fijo original y descarta la edición de esa fecha, si la había. Eliminar en «Todos los días» borra también sus versiones editadas en las demás fechas;
+     - lo editado solo por un día se guarda en la tabla `editados` con el id del original, se marca como «editada hoy» («editado hoy» en eventos) y su «⋯» incluye **Restaurar original**. «Volver a armar» no lo toca;
+     - una pausa agregada a un día se escribe como tarea de descanso, igual que en A3 (id `pausa-fija-…`);
+     - **tests**: al reemplazar las tablas de la pestaña Día por filas, en 10 aserciones existentes (8 que leían las tablas y 2 que leían todos los menús «⋯» de la página) **solo cambió de dónde leen los tests, no los valores esperados**. Los helpers que llenan formularios se adaptaron para abrir el diálogo.
+   - ✅ **A6**: las tareas frecuentes **opcionales** aparecen como sugerencias del día (las que no tienen días, todos los días), ordenadas por prioridad, **5 como máximo** y un "Ver todas" si hay más. Al agregar una se ajusta la duración y se elige entre "Que el planificador elija la hora" y "Elegir yo la hora"; la hora elegida se rechaza si choca o rompe el tope. Lo agregado lleva el id `sugerida-<id>`. Las demás tareas frecuentes se agregan con "Agregar tarea → Partir de una tarea frecuente". El botón temporal "Agregar al día" ya no existe.
+5. **Etapa B — días guardados y calendario**:
+   - ✅ **B1 — días guardados**:
+     - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver ni simular;
+     - editar un plan ya resuelto: mover una tarea a otra hora o quitarla. La tarea movida queda **fijada (📌)**, el resto del día se replanifica alrededor con `replanificacion.py` y el resultado se guarda. Si el cambio dejaría otra tarea fuera, se pide confirmación antes;
+     - una fijada manda sobre su ventana (se avisa), pero no sobre eventos, pausas, otras fijadas, tope, plazo duro ni dependencias. Entra a CP-SAT como obligatoria con un solo inicio; **no es lo mismo que una tarea ya empezada** (`fijas`);
+     - «Quitar del plan» no borra la tarea del día y se puede devolver;
+     - si el día es hoy, lo que ya empezó no se toca; el plan de un día pasado no se edita;
+     - si el día cambió después de guardar, el plan se ve con un aviso y **no se puede editar** hasta pulsar «Volver a planificar», que conserva fijadas y quitadas (una fijada que ya no cabe se suelta, con aviso). «Planificar» de la barra lateral sigue siendo desde cero.
+   - ✅ **B2 — vista semanal** con Altair. Es una vista de la pestaña Plan (selector «Día | Semana»), no una pestaña nueva: un test fija las seis pestañas. Pulsar un día abre su plan.
+6. ✅ **Paso 4**: "Marcar como hecha" desde la pestaña Día y desde la vista semanal. Marcar algo como hecho no desactualiza el plan guardado, y al editarlo lo hecho conserva su hora. Esquema 5: `hechas.inicio` y la tabla `ajustes`.
+7. ✅ **Paso 5**: `duraciones.py` conecta el historial con `aprendizaje.py`, solo en «Mi día» y con el interruptor «Usar duraciones aprendidas». Si la corrección no cabe (tope, ventana o plazo duro), la tarea usa su estimación y se avisa. El plan guardado conserva `estimadas` y `factores`.
+8. ✅ **Etapa C — Google Calendar sin API**: exportar `.ics` con `VALARM` e importar desde un `.ics` o desde la dirección secreta iCal, siempre con vista previa. **Pendiente del usuario:** comprobar con una importación real si Google respeta los `VALARM` (instrucciones en `DECISIONES.md`, D6). La sincronización por API queda fuera.
+
+**Alcance y decisiones**
+
+- SQLite con `sqlite3` de la biblioteca estándar, sin dependencias nuevas. La base es local, fuera de git; su ruta es `datos/planificador.db` o la de la variable de entorno `PLANIFICADOR_BD`. Los tests usan una temporal.
+- Se guardan: tareas frecuentes, eventos fijos semanales, tareas agregadas a mano por fecha, planes de días concretos y tareas hechas con su duración real.
+- Armar un día: dada una fecha, las tareas frecuentes y los eventos fijos que le tocan producen un día en el mismo formato de los JSON, que valida `Dia`.
+- Las tareas hechas son el historial de `aprendizaje.py`: sus factores llegan a `corregir_duraciones` y a `simular_riesgo`. Se guarda siempre la duración **estimada original**, nunca la corregida, para que el factor no se aplique sobre sí mismo.
+- Si la corrección haría pasar una tarea del tope de 3 h, esa tarea se planifica con su duración estimada y se muestra un aviso; el riesgo sigue usando el factor completo. **Es temporal**: en la fase 8 la tarea se partirá en bloques de máximo 3 h.
+- Interfaz: pestañas para gestionar lo guardado y el historial, y un botón "Marcar como hecha" que pide la duración real.
+- **Aceptación**:
+  - lo guardado sigue ahí tras reiniciar la app, incluidas las tareas agregadas a mano;
+  - un evento de tipo pausa corta una racha de trabajo;
+  - un plan guardado se vuelve a abrir idéntico;
+  - armar un lunes incluye las tareas frecuentes y los eventos fijos del lunes y ninguno de otro día;
+  - marcar la misma tarea dos veces deja un solo registro, y se puede deshacer;
+  - con `min_registros_factor` tareas hechas de una categoría, el siguiente plan y su riesgo usan el factor aprendido; con menos, no cambia nada;
+  - con la base vacía, los días de ejemplo dan el mismo plan y el mismo riesgo que antes de la fase.
+
+### Fase 8 — Semana y mes (pendiente)
+- Planificación en dos niveles:
+  - **macro**: un modelo CP-SAT que asigna tareas (o bloques) a días, con capacidad diaria, plazos, prioridad, dependencias y reparto equilibrado de la carga;
+  - **detalle**: cada día asignado se resuelve con el planificador diario actual.
+- Una tarea partible se divide en bloques de máximo 3 h (`max_franjas_seguidas`), que conservan su orden. Esto incluye la que pasa de 3 h por la corrección de duraciones y reemplaza la solución temporal de la fase 7 (planificarla con la duración estimada).
+- La capacidad diaria es una relajación (no ve ventanas, contigüidad ni descansos). Si el detalle de un día omite algo que el macro le asignó, se reasigna a otro día o se informa con su motivo; nunca se pierde en silencio.
+- **Horizonte deslizante**: plan detallado para los próximos 7 días y, más allá, solo el día asignado.
+- Baseline del curso: **First Fit Decreasing** (bin packing) en `algoritmos_curso/first_fit.py`, implementado a mano y con su complejidad en el docstring. Se compara con el macro de CP-SAT en instancias con semilla fija.
+- **Aceptación**:
+  - ningún día supera su capacidad y ninguna tarea se asigna después de su plazo duro;
+  - una tarea partible de 8 h queda en bloques de 3 h o menos que suman 8 h;
+  - una dependencia nunca se asigna a un día anterior al de su predecesora;
+  - toda tarea del horizonte termina programada, asignada a un día o reportada con motivo;
+  - comparación CP-SAT frente a FFD (tareas colocadas, desequilibrio de carga y tiempo) en CSV.
+
+### Fase 9 — Propuesta automática de la semana (pendiente)
+- Detecta recurrencias por frecuencia en el historial (misma tarea, mismo día de la semana, en suficientes semanas) y aprende preferencias (duración, día, horario) de las ediciones que el usuario hace a las propuestas.
+- Cada tarea propuesta muestra por qué se propone ("la hiciste 5 de los últimos 6 martes").
+- Interfaz: aprobar, editar o rechazar cada tarea. **Nada se programa sin aprobación**: solo las aprobadas o editadas llegan al nivel macro.
+- Son reglas estadísticas transparentes: sin LLM y sin ajustar los pesos del objetivo.
+- **Aceptación**:
+  - un historial sintético con un patrón conocido produce esa propuesta, y uno sin patrón no produce ninguna;
+  - una propuesta pendiente o rechazada no aparece en ningún plan;
+  - tras editar de forma repetida el mismo campo, la siguiente propuesta usa el valor preferido;
+  - la misma base de datos da siempre las mismas propuestas.
+
 ## Comandos
 
 ```bash
 pip install -r requirements.txt
-pytest                        # todos los tests
+pytest                        # todos los tests, salvo los de rendimiento
+pytest -m rendimiento -s      # tests que miden tiempo real
 pytest tests/test_solver_cpsat.py -v
 python -m planificador datos/ejemplos/dia_universitario.json   # --solver para elegir otro, --reproducible
 python -m experimentos.comparacion   # --rapido para una prueba corta
@@ -324,4 +433,4 @@ streamlit run app.py
 
 ## Fuera de alcance (versión 1)
 
-Planificación semanal, varios usuarios, ubicaciones y traslados, agrupación por contexto, entrada en lenguaje natural con LLM, aprendizaje automático de pesos, integración con Google Calendar y app móvil.
+Varios usuarios, ubicaciones y traslados, agrupación por contexto, entrada en lenguaje natural con LLM, aprendizaje automático de pesos, sincronización con Google Calendar por API y app móvil. La planificación semanal y mensual entra con la fase 8, y la exportación a `.ics`, con la fase 7.

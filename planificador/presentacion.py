@@ -19,6 +19,7 @@ import altair as alt
 from pydantic import ValidationError
 
 from planificador.algoritmos_curso.flujo_maximo import comprobar_factibilidad
+from planificador.almacen import EventoSemanal, Hecha, TareaFrecuente
 from planificador.ejecucion import (
     LIMITE_REPRODUCIBLE_S,
     SOLVERS,
@@ -36,7 +37,16 @@ from planificador.tiempo import (
     franja_a_horas_decimales,
     hora_a_franja,
 )
-from planificador.validacion import analizar, revisar_referencias
+from planificador.rutina import (
+    PREFIJO_PAUSA,
+    es_de_hora_fija,
+    es_pausa,
+    id_de_sugerencia,
+    origen_guardado,
+    pausa_del_dia,
+)
+from planificador.tope import rompe_el_tope
+from planificador.validacion import analizar, detectar_ciclo, revisar_referencias
 
 Datos = dict[str, Any]
 Filas = list[dict[str, Any]]
@@ -67,14 +77,14 @@ RAMPA_AZUL = (
     "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e",
 )
 # Energía ordinal de claro a oscuro; en tema oscuro se invierte para que lo más
-# alto siga siendo lo que más resalta. El último color son las clases fijas.
-_TIPOS = ["baja", "media", "alta", "clase fija"]
+# alto siga siendo lo que más resalta. El último color son los eventos fijos.
+_TIPOS = ["baja", "media", "alta", "evento fijo"]
 _COLORES = {
     False: ["#84b9f3", "#257de0", "#0f4a96", "#b5b5b5"],
     True: ["#1757ac", "#338ced", "#9dc8f7", "#6b6b6b"],
 }
 _COLOR_CURVA = {False: "#1b64be", True: "#338ced"}
-_FILA_DE_EVENTOS = "Clases y eventos"
+_FILA_DE_EVENTOS = "Eventos fijos"
 # Igual en los dos gráficos para que las horas coincidan. Es fijo, así que se deja
 # poco: en una ventana estrecha los nombres largos se recortan.
 _ANCHO_ETIQUETAS = 150
@@ -180,7 +190,7 @@ def agregar_tarea(
 
 
 def agregar_evento(datos: Datos, nombre: str, inicio: time, fin: time) -> Datos:
-    """Copia de los datos con una clase o evento más."""
+    """Copia de los datos con un evento fijo más."""
     nombre = nombre.strip()
     if not nombre:
         raise ValueError("el evento necesita un nombre")
@@ -215,6 +225,317 @@ def quitar_tarea(datos: Datos, id_tarea: str) -> Datos:
 def quitar_evento(datos: Datos, id_evento: str) -> Datos:
     """Copia sin el evento."""
     return {**datos, "eventos": [e for e in datos.get("eventos", []) if e["id"] != id_evento]}
+
+
+def valores_de_tarea(datos: Datos, id_tarea: str) -> dict[str, Any]:
+    """Los campos de una tarea del día como los pide su formulario.
+
+    `plazo` es (momento, es_duro) y `ventana` es (desde, hasta), o None. Una tarea de
+    horario fijo trae su `hora` y no tiene ni plazo ni ventana que editar.
+    """
+    dia = validar(datos)
+    tarea = next(t for t in dia.tareas if t.id == id_tarea)
+    escrita = next(t for t in datos["tareas"] if t["id"] == id_tarea)
+    inicio_dia = dia.configuracion.inicio_dia
+    valores: dict[str, Any] = {
+        "nombre": tarea.nombre,
+        "horas": _horas(tarea.duracion),
+        "prioridad": tarea.prioridad,
+        "energia": tarea.energia,
+        "categoria": tarea.categoria,
+        "depende_de": list(tarea.depende_de),
+        "obligatoria": tarea.obligatoria,
+        "plazo": None,
+        "ventana": None,
+        "hora": None,
+    }
+    if es_de_hora_fija(tarea.model_dump()):
+        valores["hora"] = franja_a_hora(tarea.ventanas[0][0], inicio_dia)
+        return valores
+    if tarea.plazo is not None:
+        plazo = escrita["plazo"]
+        momento = (
+            datetime.fromisoformat(plazo)
+            if isinstance(plazo, str)
+            else franja_a_fecha_hora(tarea.plazo, dia.fecha, inicio_dia)
+        )
+        valores["plazo"] = (momento, tarea.plazo_duro)
+    if tarea.ventanas:
+        desde, hasta = tarea.ventanas[0]
+        valores["ventana"] = (franja_a_hora(desde, inicio_dia), franja_a_hora(hasta, inicio_dia))
+    return valores
+
+
+def editar_tarea(datos: Datos, id_tarea: str, cambios: Mapping[str, Any]) -> Datos:
+    """Copia de los datos con esos campos de la tarea cambiados.
+
+    `cambios` usa las claves de `valores_de_tarea` y solo trae lo que se tocó: lo demás
+    se conserva tal como estaba escrito, aunque el formulario no sepa representarlo.
+    """
+    tarea = dict(next(t for t in datos["tareas"] if t["id"] == id_tarea))
+    inicio_dia = _inicio_del_dia(datos)
+    if "nombre" in cambios:
+        tarea["nombre"] = cambios["nombre"].strip()
+        if not tarea["nombre"]:
+            raise ValueError("la tarea necesita un nombre")
+    if "horas" in cambios:
+        tarea["duracion"] = round(cambios["horas"] * 60 / MINUTOS_POR_FRANJA)
+    for campo in ("prioridad", "energia", "obligatoria"):
+        if campo in cambios:
+            tarea[campo] = cambios[campo]
+    if "categoria" in cambios:
+        tarea["categoria"] = cambios["categoria"].strip() or "general"
+    if "depende_de" in cambios:
+        tarea["depende_de"] = list(cambios["depende_de"])
+    if "plazo" in cambios:
+        tarea.pop("plazo", None)
+        tarea.pop("plazo_duro", None)
+        if cambios["plazo"] is not None:
+            momento, duro = cambios["plazo"]
+            tarea["plazo"] = momento.isoformat(timespec="minutes")
+            tarea["plazo_duro"] = duro
+    if "ventana" in cambios:
+        tarea.pop("ventanas", None)
+        if cambios["ventana"] is not None:
+            desde = max(0, hora_a_franja(cambios["ventana"][0], inicio_dia, "arriba"))
+            hasta = hora_a_franja(cambios["ventana"][1], inicio_dia, "abajo")
+            if hasta <= desde:
+                raise ValueError("el horario permitido debe terminar después de empezar")
+            tarea["ventanas"] = [[desde, hasta]]
+    valores = valores_de_tarea(datos, id_tarea)
+    if valores["hora"] is not None and {"hora", "horas"} & cambios.keys():
+        desde = hora_a_franja(cambios.get("hora", valores["hora"]), inicio_dia)
+        hasta = desde + tarea["duracion"]
+        configuracion = Configuracion.model_validate(datos.get("configuracion", {}))
+        if desde < 0 or hasta > configuracion.num_franjas:
+            raise ValueError("la tarea no cabe en el día a esa hora")
+        _exigir_libre(datos, id_tarea, desde, hasta)
+        tarea |= {"ventanas": [[desde, hasta]], "plazo": hasta}
+    nuevos = {**datos, "tareas": [tarea if t["id"] == id_tarea else t for t in datos["tareas"]]}
+    ciclo = detectar_ciclo(validar(nuevos).tareas)
+    if ciclo:
+        nombres = {t["id"]: t["nombre"] for t in nuevos["tareas"]}
+        raise ValueError(
+            "las dependencias forman un ciclo: " + " → ".join(nombres[i] for i in ciclo)
+        )
+    return nuevos
+
+
+def agregar_sugerencia(
+    datos: Datos, frecuente: TareaFrecuente, horas: float, hora: time | None
+) -> Datos:
+    """Copia de los datos con la tarea frecuente agregada al día.
+
+    Sin `hora`, la ubica el solver, con la ventana y el plazo de la tarea frecuente. Con
+    `hora`, queda clavada ahí como una tarea de horario fijo, y se rechaza si pisa algo
+    que ya tiene hora, si rompe el tope o si termina después de su plazo duro.
+    """
+    plazo = ventana = None
+    if hora is None:
+        if frecuente.hora_plazo:
+            plazo = datetime.combine(date.fromisoformat(datos["fecha"]), frecuente.hora_plazo)
+        if frecuente.desde and frecuente.hasta:
+            ventana = (frecuente.desde, frecuente.hasta)
+    nuevos = agregar_tarea(
+        datos, frecuente.nombre, horas,
+        prioridad=frecuente.prioridad, energia=frecuente.energia, categoria=frecuente.categoria,
+        plazo=plazo, plazo_duro=frecuente.plazo_duro, ventana=ventana,
+    )
+    tarea = nuevos["tareas"][-1]
+    tarea["id"] = nuevo_id(id_de_sugerencia(frecuente), _ids(datos, "tareas"))
+    if hora is None:
+        return nuevos
+
+    inicio_dia = _inicio_del_dia(datos)
+    conf = Configuracion.model_validate(datos.get("configuracion", {}))
+    desde = hora_a_franja(hora, inicio_dia)
+    hasta = desde + tarea["duracion"]
+    if desde < 0 or hasta > conf.num_franjas:
+        raise ValueError("la tarea no cabe en el día a esa hora")
+    if frecuente.plazo_duro and frecuente.hora_plazo:
+        if hasta > hora_a_franja(frecuente.hora_plazo, inicio_dia):
+            raise ValueError(f"terminaría después de su plazo ({frecuente.hora_plazo:%H:%M})")
+    _exigir_libre(datos, None, desde, hasta)
+    dia = validar(datos)
+    de_fijas: set[int] = set()
+    for otra in dia.tareas:
+        escrita = otra.model_dump()
+        if es_pausa(escrita) or not es_de_hora_fija(escrita):
+            continue
+        suyas = set(range(*otra.ventanas[0]))
+        if suyas & set(range(desde, hasta)):
+            raise ValueError(f"se solapan: a esa hora ya tienes «{otra.nombre}»")
+        if otra.categoria not in conf.categorias_descanso:
+            de_fijas |= suyas
+    de_eventos = {f for e in dia.eventos for f in range(e.inicio, e.fin)}
+    if tarea["categoria"] not in conf.categorias_descanso and rompe_el_tope(
+        de_fijas | set(range(desde, hasta)), de_eventos, conf
+    ):
+        raise ValueError("a esa hora quedaría con más de 3 h de trabajo seguido")
+    tarea |= {"obligatoria": True, "ventanas": [[desde, hasta]], "plazo": hasta, "plazo_duro": True}
+    validar(nuevos)
+    return nuevos
+
+
+def _exigir_libre(datos: Datos, id_propio: str | None, desde: int, hasta: int) -> None:
+    """Falla si [desde, hasta) pisa un evento o una pausa del día que no sea `id_propio`."""
+    for evento in eventos_del_dia(datos):
+        if evento["id"] != id_propio and evento["desde"] < hasta and desde < evento["hasta"]:
+            raise ValueError(f"se solapan: a esa hora ya tienes «{evento['nombre']}»")
+
+
+def eventos_del_dia(datos: Datos) -> Filas:
+    """Los eventos y las pausas del día, en orden de hora y con sus franjas."""
+    dia = validar(datos)
+    filas = [
+        {"id": e.id, "nombre": e.nombre, "tipo": "ocupado", "desde": e.inicio, "hasta": e.fin}
+        for e in dia.eventos
+    ]
+    escritas = {t["id"]: t for t in datos.get("tareas", [])}
+    for tarea in dia.tareas:
+        if es_pausa(escritas[tarea.id]) and tarea.ventanas:
+            desde, hasta = tarea.ventanas[0]
+            filas.append(
+                {"id": tarea.id, "nombre": tarea.nombre, "tipo": "pausa",
+                 "desde": desde, "hasta": hasta}
+            )
+    return sorted(filas, key=lambda f: f["desde"])
+
+
+def guardar_evento_del_dia(
+    datos: Datos,
+    id_evento: str | None,
+    nombre: str,
+    inicio: time,
+    fin: time,
+    tipo: str | None,
+) -> Datos:
+    """Copia de los datos con el evento o la pausa creados (sin id) o editados.
+
+    Un evento de tipo pausa se escribe como tarea de descanso (ver `rutina`).
+    """
+    nombre = nombre.strip()
+    if not nombre:
+        raise ValueError("el evento necesita un nombre")
+    if tipo is None:
+        raise ValueError("elige el tipo de evento")
+    inicio_dia = _inicio_del_dia(datos)
+    if hora_a_franja(inicio, inicio_dia) < 0:
+        raise ValueError(f"el día empieza a las {inicio_dia:%H:%M}")
+    if fin <= inicio:
+        raise ValueError("el evento debe terminar después de empezar")
+    desde = hora_a_franja(inicio, inicio_dia)
+    hasta = hora_a_franja(fin, inicio_dia, "arriba")
+    _exigir_libre(datos, id_evento, desde, hasta)
+
+    eventos = [e for e in datos.get("eventos", []) if e["id"] != id_evento]
+    tareas = [t for t in datos.get("tareas", []) if t["id"] != id_evento]
+    ids = _ids(datos, "eventos") | _ids(datos, "tareas")
+    if tipo == "pausa":
+        configuracion = Configuracion.model_validate(datos.get("configuracion", {}))
+        hasta = min(hasta, configuracion.num_franjas)
+        if desde >= hasta:
+            raise ValueError("la pausa queda fuera del día")
+        id_ = id_evento
+        if id_ is None or not (id_.startswith(PREFIJO_PAUSA) or origen_guardado(id_)):
+            id_ = PREFIJO_PAUSA + nuevo_id(
+                nombre, {i.removeprefix(PREFIJO_PAUSA) for i in ids}, respaldo="pausa"
+            )
+        tareas.append(pausa_del_dia(id_, nombre, desde, hasta))
+    else:
+        id_ = id_evento or nuevo_id(nombre, ids, respaldo="evento")
+        eventos.append(
+            {"id": id_, "nombre": nombre, "inicio": f"{inicio:%H:%M}", "fin": f"{fin:%H:%M}"}
+        )
+    nuevos = {**datos, "eventos": eventos, "tareas": tareas}
+    validar(nuevos)
+    return nuevos
+
+
+# --- Lo guardado -------------------------------------------------------------
+
+DIAS_SEMANA = ("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
+
+
+def _horas(franjas: float) -> float:
+    return round(franjas * MINUTOS_POR_FRANJA / 60, 2)
+
+
+def resumen_de_tarea(tarea: TareaFrecuente) -> str:
+    """Cuándo entra la tarea y cuánto dura, en una línea."""
+    partes = [f"{_horas(tarea.duracion):g} h"]
+    if tarea.dias_semana:
+        partes.append(dias_en_palabras(tarea.dias_semana))
+    else:
+        partes.append("no se repite")
+    if tarea.hora:
+        partes.append(f"a las {tarea.hora:%H:%M}")
+    elif tarea.horario == "opcional":
+        partes.append("opcional")
+    else:
+        partes.append("flexible")
+    if tarea.desde and tarea.hasta:
+        partes.append(f"entre {tarea.desde:%H:%M} y {tarea.hasta:%H:%M}")
+    if tarea.hora_plazo:
+        partes.append(f"vence a las {tarea.hora_plazo:%H:%M}")
+    if not tarea.activa:
+        partes.append("desactivada")
+    return " · ".join(partes)
+
+
+def efecto_de_eliminar_tarea(tarea: TareaFrecuente) -> str:
+    """Qué deja de pasar si se elimina la tarea frecuente."""
+    if tarea.dias_semana and tarea.horario != "opcional":
+        efecto = f"se quita de todos los {dias_en_palabras(tarea.dias_semana, plural=True)}"
+    else:
+        efecto = "deja de estar en tus tareas frecuentes"
+    return f"«{tarea.nombre}» {efecto}. Lo que agregaste a mano no se toca."
+
+
+def texto_de_vigencia(evento: EventoSemanal) -> str:
+    """Entre qué fechas vale el evento, en palabras."""
+    desde, hasta = evento.vigente_desde, evento.vigente_hasta
+    if desde and hasta:
+        return f"Del {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}"
+    if desde:
+        return f"Desde el {desde:%d/%m/%Y}"
+    if hasta:
+        return f"Hasta el {hasta:%d/%m/%Y}"
+    return "Siempre"
+
+
+def dias_en_palabras(dias: Collection[int], plural: bool = False) -> str:
+    """Los días de la semana como se dirían: "lunes, martes y jueves"."""
+    nombres = [DIAS_SEMANA[d].lower() for d in sorted(dias)]
+    if plural:
+        nombres = [n if n.endswith("s") else f"{n}s" for n in nombres]
+    if len(nombres) < 2:
+        return "".join(nombres)
+    return f"{', '.join(nombres[:-1])} y {nombres[-1]}"
+
+
+def efecto_de_eliminar(evento: EventoSemanal) -> str:
+    """Qué deja de pasar si se elimina el evento."""
+    dias = dias_en_palabras(evento.dias_semana, plural=True)
+    texto = f"«{evento.nombre}» se quita de todos los {dias}"
+    vigencia = texto_de_vigencia(evento)
+    if vigencia != "Siempre":
+        texto += f" ({vigencia[0].lower()}{vigencia[1:]})"
+    return texto + ". Lo que agregaste a mano no se toca."
+
+
+def tabla_de_hechas(hechas: list[Hecha]) -> Filas:
+    """Una fila por tarea hecha: lo estimado frente a lo real."""
+    return [
+        {
+            "Fecha": f"{h.fecha:%d/%m/%Y}",
+            "Tarea hecha": h.nombre,
+            "Categoría": h.categoria,
+            "Estimada (h)": _horas(h.estimada),
+            "Real (h)": _horas(h.real),
+        }
+        for h in hechas
+    ]
 
 
 # --- Tablas ------------------------------------------------------------------
@@ -262,10 +583,10 @@ def tabla_de_tareas(datos: Datos) -> Filas:
 
 
 def tabla_de_eventos(dia: Dia) -> Filas:
-    """Las clases y eventos fijos en orden de hora."""
+    """Los eventos fijos en orden de hora."""
     return [
         {
-            "Clase o evento": e.nombre,
+            "Evento fijo": e.nombre,
             "Inicio": _hora(e.inicio, dia.configuracion),
             "Fin": _hora(e.fin, dia.configuracion),
         }
@@ -300,6 +621,7 @@ def filas_de_riesgo(
 def causa_de_omision(motivo: str) -> str:
     """Resume en una palabra o dos el motivo que dio el solver."""
     for fragmento, causa in (
+        ("La quitaste", "La quitaste"),
         ("tope de", "Tope de trabajo seguido"),
         ("antes de su plazo", "Plazo"),
         ("depende", "Dependencia"),
@@ -385,7 +707,7 @@ def filas_de_comparacion(dia: Dia, ejecuciones: list[Ejecucion]) -> Filas:
 def filas_del_gantt(
     dia: Dia, plan: Plan, riesgo: Mapping[str, float] | None = None
 ) -> Filas:
-    """Una barra por clase y por tarea asignada, en orden de hora.
+    """Una barra por evento fijo y por tarea asignada, en orden de hora.
 
     Los eventos comparten la primera fila; cada tarea tiene la suya.
     """
@@ -408,7 +730,7 @@ def filas_del_gantt(
         }
 
     filas = [
-        barra(_FILA_DE_EVENTOS, e.nombre, e.inicio, e.fin, "clase fija")
+        barra(_FILA_DE_EVENTOS, e.nombre, e.inicio, e.fin, "evento fijo")
         for e in sorted(dia.eventos, key=lambda e: e.inicio)
     ]
     for a in sorted(plan.asignaciones, key=lambda a: a.inicio):

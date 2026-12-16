@@ -6,13 +6,21 @@ Aquí solo hay widgets y estado de la sesión; lo que se muestra se arma en
 
 import json
 from collections.abc import Callable
-from datetime import date, datetime, time, timedelta
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
+import interfaz_datos
+import interfaz_calendario
+import interfaz_dia
+import interfaz_hechas
+import interfaz_plan
+import interfaz_semana
 from planificador import presentacion as vista
+from planificador import duraciones, rutina
+from planificador.almacen import Almacen
 from planificador.ejecucion import (
     AVISO_REPRODUCIBLE_CORTADO,
     ESTADOS,
@@ -21,17 +29,16 @@ from planificador.ejecucion import (
     SOLVERS_DE_BUSQUEDA,
     Ejecucion,
     puede_variar,
-    resolver_dia,
 )
 from planificador.modelos import Dia, Plan
-from planificador.riesgo import SIMULACIONES_PREDETERMINADAS, simular_riesgo
+from planificador.riesgo import SIMULACIONES_PREDETERMINADAS
 
 RAIZ = Path(__file__).parent
 EJEMPLOS = RAIZ / "datos" / "ejemplos"
 ESTILOS = RAIZ / "assets" / "styles.css"  # solo lo que el tema no cubre
 EJEMPLO_INICIAL = "dia_universitario.json"
 DIA_NUEVO = "Día nuevo (vacío)"
-MEDIA_HORA = timedelta(minutes=30)
+MI_DIA = interfaz_datos.MI_DIA
 ROJO = "background-color: rgba(220, 60, 61, 0.20)"
 AMARILLO = "background-color: rgba(251, 179, 21, 0.28)"
 
@@ -41,15 +48,32 @@ estado = st.session_state
 # --- Estado ------------------------------------------------------------------
 
 
-def cargar(origen: str) -> None:
+def cargar(origen: str, fecha: date | None = None) -> None:
     """Pone en la sesión el día elegido y descarta lo calculado antes."""
-    if origen == DIA_NUEVO:
+    estado.pop("error_mi_dia", None)
+    if origen == MI_DIA:
+        # El contenido lo pone `sincronizar_mi_dia`, en cada ejecución.
+        estado.fecha_mi_dia = fecha or estado.get("fecha_mi_dia", date.today())
+        estado.datos = vista.dia_vacio(estado.fecha_mi_dia)
+    elif origen == DIA_NUEVO:
         estado.datos = vista.dia_vacio(date.today())
     else:
         estado.datos = json.loads((EJEMPLOS / origen).read_text(encoding="utf-8"))
     estado.version = estado.get("version", 0) + 1  # reinicia los widgets del día
-    for clave in ("resultado", "comparacion", "error_tarea", "error_evento"):
+    for clave in ("resultado", "comparacion", "dialogo"):
         estado.pop(clave, None)
+
+
+def abrir_en_plan(fecha: date) -> None:
+    """Abre esa fecha de «Mi día» en la pestaña «Plan»."""
+    estado.origen = MI_DIA
+    cargar(MI_DIA, fecha)
+    estado.vista_plan = "Día"
+
+
+def acciones_de_la_semana(dias: list) -> None:
+    interfaz_hechas.boton_de_semana(dias)
+    interfaz_calendario.botones(dias)
 
 
 def al_cambiar_de_dia() -> None:
@@ -57,154 +81,51 @@ def al_cambiar_de_dia() -> None:
 
 
 def al_cambiar_de_fecha(clave: str) -> None:
-    if estado[clave] is not None:
+    if estado[clave] is None:
+        return
+    if estado.origen == MI_DIA:
+        cargar(MI_DIA, estado[clave])
+    else:
         estado.datos = {**estado.datos, "fecha": estado[clave].isoformat()}
 
 
-def modificar(cambio: Callable[[], dict], error: str) -> None:
-    """Aplica un cambio al día; si no es válido, guarda el mensaje."""
+def sincronizar_mi_dia() -> tuple[list[str], bool]:
+    """Arma «Mi día» con lo guardado y con lo cambiado a mano en esa fecha.
+
+    Devuelve los avisos de choques y si hay algo quitado que se pueda restaurar.
+    """
+    if estado.origen != MI_DIA:
+        return [], False
+    fecha = date.fromisoformat(estado.datos["fecha"])
     try:
-        estado.datos = cambio()
-    except ValueError as fallo:
-        estado[error] = str(fallo)
-    else:
-        estado.pop(error, None)
-        estado.version += 1  # formularios en blanco
-
-
-def al_agregar_tarea(p: str) -> None:
-    def cambio() -> dict:
-        plazo = ventana = None
-        if estado[f"{p}_con_plazo"]:
-            plazo = datetime.combine(estado[f"{p}_fecha"], estado[f"{p}_hora"])
-        if estado[f"{p}_con_ventana"]:
-            ventana = (estado[f"{p}_desde"], estado[f"{p}_hasta"])
-        return vista.agregar_tarea(
-            estado.datos,
-            estado[f"{p}_nombre"],
-            estado[f"{p}_horas"],
-            prioridad=estado[f"{p}_prioridad"],
-            energia=estado[f"{p}_energia"],
-            categoria=estado[f"{p}_categoria"],
-            plazo=plazo,
-            plazo_duro=estado[f"{p}_duro"],
-            obligatoria=estado[f"{p}_obligatoria"],
-            depende_de=estado[f"{p}_depende"],
-            ventana=ventana,
-        )
-
-    modificar(cambio, "error_tarea")
-
-
-def al_agregar_evento(p: str) -> None:
-    modificar(
-        lambda: vista.agregar_evento(
-            estado.datos, estado[f"{p}_nombre"], estado[f"{p}_inicio"], estado[f"{p}_fin"]
-        ),
-        "error_evento",
-    )
-
-
-def al_quitar(quitar: Callable[[dict, str], dict], clave: str) -> None:
-    if estado[clave] is not None:
-        estado.datos = quitar(estado.datos, estado[clave])
+        almacen = Almacen()
+        nuevo, avisos = rutina.armar_con_avisos(fecha, almacen)
+        hay_quitados = any(almacen.quitados(fecha).values())
+    except interfaz_datos.ERRORES as fallo:
+        estado.error_mi_dia = vista.mensaje_de_error(fallo)
+        return [], False
+    estado.pop("error_mi_dia", None)
+    if nuevo != estado.datos:
+        estado.datos = nuevo
         estado.version += 1
+    return avisos, hay_quitados
 
 
-# --- Pestaña "Día" -----------------------------------------------------------
+def factores_aprendidos(activos: bool) -> dict[str, float]:
+    """Los factores del historial. Solo se usan en «Mi día»: los ejemplos no cambian."""
+    if not activos or estado.origen != MI_DIA:
+        return {}
+    try:
+        return duraciones.factores_del_historial(Almacen())
+    except interfaz_datos.ERRORES:
+        return {}  # la barra lateral ya dice que la base no se pudo leer
 
 
-def seccion_tareas(dia: Dia) -> None:
-    v = estado.version
-    st.subheader("Tareas")
-    nombres = {t.id: t.nombre for t in dia.tareas}
-    if dia.tareas:
-        st.dataframe(vista.tabla_de_tareas(estado.datos), hide_index=True)
-        columna, boton = st.columns([3, 1], vertical_alignment="bottom")
-        columna.selectbox(
-            "Tarea a quitar",
-            list(nombres),
-            format_func=nombres.get,
-            index=None,
-            placeholder="Elige una tarea",
-            key=f"quitar_tarea_{v}",
-        )
-        boton.button(
-            "Quitar tarea",
-            key="boton_quitar_tarea",
-            on_click=al_quitar,
-            args=(vista.quitar_tarea, f"quitar_tarea_{v}"),
-        )
-    else:
-        st.info("Todavía no hay tareas.")
-
-    p = f"tarea_{v}"
-    with st.expander("Agregar tarea", expanded=not dia.tareas or "error_tarea" in estado):
-        with st.form(f"form_{p}"):
-            st.text_input("Nombre", key=f"{p}_nombre")
-            a, b, c = st.columns(3)
-            a.number_input(
-                "Duración (horas)", 0.5, 12.0, 1.0, 0.5, key=f"{p}_horas",
-                help="Con el tope, una tarea de más de 3 h no se puede programar: pártela.",
-            )
-            b.slider("Prioridad", 1, 5, 3, key=f"{p}_prioridad")
-            c.selectbox("Energía que requiere", ["baja", "media", "alta"], 1, key=f"{p}_energia")
-            st.text_input(
-                "Categoría", "general", key=f"{p}_categoria",
-                help='Las tareas "comida" o "descanso" cuentan como pausa.',
-            )
-            st.multiselect(
-                "Depende de", list(nombres), format_func=nombres.get, key=f"{p}_depende"
-            )
-            a, b, c = st.columns(3)
-            a.checkbox("Tiene plazo", key=f"{p}_con_plazo")
-            b.date_input("Fecha del plazo", dia.fecha, format="DD/MM/YYYY", key=f"{p}_fecha")
-            c.time_input("Hora del plazo", time(22, 0), step=MEDIA_HORA, key=f"{p}_hora")
-            st.checkbox("El plazo es obligatorio (duro)", key=f"{p}_duro")
-            st.checkbox("La tarea es obligatoria", key=f"{p}_obligatoria")
-            a, b, c = st.columns(3)
-            a.checkbox("Solo en un horario", key=f"{p}_con_ventana")
-            b.time_input("Desde", dia.configuracion.inicio_dia, step=MEDIA_HORA, key=f"{p}_desde")
-            c.time_input("Hasta", time(22, 0), step=MEDIA_HORA, key=f"{p}_hasta")
-            st.form_submit_button("Agregar tarea", on_click=al_agregar_tarea, args=(p,))
-        if "error_tarea" in estado:
-            st.error(estado.error_tarea)
-
-
-def seccion_eventos(dia: Dia) -> None:
-    v = estado.version
-    st.subheader("Clases y eventos fijos")
-    if dia.eventos:
-        st.dataframe(vista.tabla_de_eventos(dia), hide_index=True)
-        nombres = {e.id: e.nombre for e in dia.eventos}
-        columna, boton = st.columns([3, 1], vertical_alignment="bottom")
-        columna.selectbox(
-            "Evento a quitar",
-            list(nombres),
-            format_func=nombres.get,
-            index=None,
-            placeholder="Elige un evento",
-            key=f"quitar_evento_{v}",
-        )
-        boton.button(
-            "Quitar evento",
-            key="boton_quitar_evento",
-            on_click=al_quitar,
-            args=(vista.quitar_evento, f"quitar_evento_{v}"),
-        )
-    else:
-        st.info("No hay clases ni eventos.")
-
-    p = f"evento_{v}"
-    with st.expander("Agregar clase o evento", expanded="error_evento" in estado):
-        with st.form(f"form_{p}"):
-            st.text_input("Nombre", key=f"{p}_nombre")
-            a, b = st.columns(2)
-            a.time_input("Inicio", time(8, 0), step=MEDIA_HORA, key=f"{p}_inicio")
-            b.time_input("Fin", time(10, 0), step=MEDIA_HORA, key=f"{p}_fin")
-            st.form_submit_button("Agregar evento", on_click=al_agregar_evento, args=(p,))
-        if "error_evento" in estado:
-            st.error(estado.error_evento)
+def al_rearmar() -> None:
+    try:
+        Almacen().restaurar_quitados(date.fromisoformat(estado.datos["fecha"]))
+    except interfaz_datos.ERRORES as fallo:
+        estado.error_mi_dia = vista.mensaje_de_error(fallo)
 
 
 # --- Pestaña "Plan" ----------------------------------------------------------
@@ -212,10 +133,15 @@ def seccion_eventos(dia: Dia) -> None:
 
 def seccion_plan(umbral: float) -> None:
     resultado = estado.get("resultado")
-    if resultado is None:
+    guardado = interfaz_plan.leer()
+    if resultado is None and guardado is None:
         st.info("Pulsa «Planificar» en la barra lateral para armar el plan.")
         return
-    dia, ejecucion, riesgo = resultado["dia"], resultado["ejecucion"], resultado["riesgo"]
+    interfaz_plan.barra(resultado, guardado)
+    if resultado is None:
+        dia, ejecucion, riesgo = interfaz_plan.como_resultado(guardado)
+    else:
+        dia, ejecucion, riesgo = resultado["dia"], resultado["ejecucion"], resultado["riesgo"]
     plan = ejecucion.plan
     linea = (
         f"{vista.NOMBRES_SOLVER[ejecucion.solver]} · {plan.estado}: {ESTADOS[plan.estado]}"
@@ -241,31 +167,37 @@ def seccion_plan(umbral: float) -> None:
             st.error(f"**No hay plan.** {motivo}")
         return
 
+    dia, plan = rutina.separar_pausas(dia, plan)
     filas = vista.filas_de_riesgo(dia, plan, riesgo, umbral)
     comprometidas = sum(f["Estado"] != vista.A_TIEMPO for f in filas)
-    mostrar_indicadores(dia, ejecucion, comprometidas, umbral)
+    mostrar_indicadores(dia, plan, ejecucion, comprometidas, umbral)
 
     with st.container(border=True):
         oscuro = st.context.theme.type == "dark"
         for grafico in vista.graficos_del_plan(dia, plan, riesgo, oscuro):
             st.altair_chart(grafico, width="stretch")
 
+    interfaz_plan.tareas_del_plan(resultado, guardado)
+
     with st.container(border=True):
         seccion_riesgo(dia, filas, comprometidas)
 
     with st.container(border=True):
         seccion_omitidas(dia, plan)
+        interfaz_plan.quitadas(resultado, guardado)
 
     for aviso in [*plan.avisos, *([plan.motivo] if plan.motivo else [])]:
         st.warning(aviso)
 
 
-def mostrar_indicadores(dia: Dia, ejecucion: Ejecucion, en_riesgo: int, umbral: float) -> None:
+def mostrar_indicadores(
+    dia: Dia, plan: Plan, ejecucion: Ejecucion, en_riesgo: int, umbral: float
+) -> None:
     """Las tres cifras del plan."""
     planificadas, riesgo, tiempo = st.columns(3)
     planificadas.metric(
         "Tareas planificadas",
-        f"{len(ejecucion.plan.asignaciones)} de {len(dia.tareas)}",
+        f"{len(plan.asignaciones)} de {len(dia.tareas)}",
         border=True,
     )
     riesgo.metric(
@@ -387,9 +319,11 @@ def principal() -> None:
         estado.origen = EJEMPLO_INICIAL
         cargar(EJEMPLO_INICIAL)
 
+    avisos_mi_dia, hay_quitados = sincronizar_mi_dia()  # antes de dibujar: puede cambiar el día
+
     st.title("Planificador inteligente de tareas")
     lateral = st.sidebar
-    opciones = [*sorted(r.name for r in EJEMPLOS.glob("*.json")), DIA_NUEVO]
+    opciones = [*sorted(r.name for r in EJEMPLOS.glob("*.json")), MI_DIA, DIA_NUEVO]
     lateral.selectbox("Día", opciones, key="origen", on_change=al_cambiar_de_dia)
     clave_fecha = f"fecha_{estado.version}"
     lateral.date_input(
@@ -401,6 +335,17 @@ def principal() -> None:
         args=(clave_fecha,),
         help="Los plazos son fechas fijas: no se mueven con el día.",
     )
+    if "error_mi_dia" in estado:
+        lateral.error(f"No se pudieron leer tus datos guardados: {estado.error_mi_dia}")
+    for aviso in avisos_mi_dia:
+        lateral.warning(aviso)
+    if hay_quitados:
+        lateral.button(
+            "Volver a armar",
+            key="rearmar",
+            on_click=al_rearmar,
+            help="Trae de vuelta lo que quitaste de este día. Lo que agregaste a mano se queda.",
+        )
     solver = lateral.selectbox(
         "Solver",
         SOLVERS,
@@ -416,7 +361,15 @@ def principal() -> None:
         "Modo reproducible", value=True, key="reproducible",
         help="El mismo día da siempre el mismo plan. Tarda algo más.",
     )
+    aprendidas = estado.origen == MI_DIA and lateral.toggle(
+        "Usar duraciones aprendidas", value=True, key="usar_aprendidas",
+        help="Con 3 o más tareas hechas de una categoría, el plan usa lo que sueles tardar.",
+    )
+    factores = factores_aprendidos(aprendidas)
     planificar = lateral.button("Planificar", type="primary", key="planificar")
+    # El botón de la pestaña «Plan» lo pide desde su callback.
+    volver = estado.pop("volver_a_planificar", False)
+    planificar = volver or planificar
 
     try:
         dia = vista.con_modo_reproducible(vista.validar(estado.datos), reproducible)
@@ -432,13 +385,15 @@ def principal() -> None:
     )
 
     # Un plan calculado con otros datos, otro solver u otro modo ya no vale.
-    clave = (vista.a_json(estado.datos), solver, reproducible)
+    clave = (vista.a_json(estado.datos), solver, reproducible, tuple(sorted(factores.items())))
     if estado.get("resultado", {}).get("clave", clave) != clave:
         del estado.resultado
 
-    if planificar:
+    if volver and interfaz_plan.volver_a_planificar(dia, clave, factores):
+        pass
+    elif planificar:
         if not dia.tareas and not dia.eventos:
-            lateral.error("El día está vacío: agrega tareas o clases.")
+            lateral.error("El día está vacío: agrega tareas o eventos fijos.")
         elif solver in SOLVERS_DE_BUSQUEDA and len(dia.tareas) > vista.MAX_TAREAS_CURSO:
             lateral.error(
                 f"{vista.NOMBRES_SOLVER[solver]} es para días de hasta "
@@ -446,27 +401,42 @@ def principal() -> None:
             )
         else:
             with st.spinner("Planificando..."):
-                ejecucion = resolver_dia(dia, solver, vista.LIMITE_NODOS_COMPARACION)
-                riesgo = {}
-                if ejecucion.plan.estado in ("OPTIMAL", "FEASIBLE"):
-                    riesgo = simular_riesgo(
-                        ejecucion.plan, dia.tareas, dia.eventos, dia.configuracion
-                    )
+                calculado = duraciones.resolver(
+                    dia, factores, solver, vista.LIMITE_NODOS_COMPARACION
+                )
             estado.resultado = {
-                "clave": clave, "dia": dia, "ejecucion": ejecucion, "riesgo": riesgo
+                "clave": clave,
+                "dia": calculado.dia,
+                "ejecucion": calculado.ejecucion,
+                "riesgo": calculado.riesgo,
+                "estimadas": calculado.estimadas,
+                "factores": calculado.factores,
             }
             lateral.success("Plan listo. Míralo en la pestaña «Plan».")
 
-    pestana_dia, pestana_plan, pestana_algoritmos = st.tabs(
-        ["Día", "Plan", "Algoritmos del curso"]
+    pestana_dia, pestana_plan, pestana_algoritmos, *pestanas_de_datos = st.tabs(
+        ["Día", "Plan", "Algoritmos del curso", *interfaz_datos.SECCIONES]
     )
     with pestana_dia:
-        seccion_tareas(dia)
-        seccion_eventos(dia)
+        interfaz_dia.seccion_tareas(dia)
+        interfaz_dia.seccion_sugerencias()
+        interfaz_dia.seccion_eventos(dia)
     with pestana_plan:
-        seccion_plan(umbral)
+        estado.setdefault("vista_plan", "Día")
+        vista_plan = st.segmented_control(
+            "Vista", ["Día", "Semana"], key="vista_plan", label_visibility="collapsed"
+        )
+        if vista_plan == "Semana":
+            interfaz_semana.mostrar(abrir_en_plan, acciones_de_la_semana)
+        else:
+            seccion_plan(umbral)
     with pestana_algoritmos:
         seccion_algoritmos(dia)
+    interfaz_hechas.mostrar_dialogo()
+    interfaz_calendario.mostrar_dialogo()
+    for pestana, nombre in zip(pestanas_de_datos, interfaz_datos.SECCIONES):
+        with pestana:
+            interfaz_datos.mostrar(nombre)
 
 
 principal()

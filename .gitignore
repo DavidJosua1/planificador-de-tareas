@@ -5,3 +5,10 @@ __pycache__/
 
 experimentos/resultados/rapido/
 experimentos/resultados/*.avance.jsonl
+
+# Base de datos local del planificador (ruta predeterminada; se cambia con PLANIFICADOR_BD)
+datos/*.db
+datos/*.db-journal
+datos/*.db-wal
+datos/*.db-shm
+datos/*.bak

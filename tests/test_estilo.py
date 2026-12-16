@@ -60,3 +60,13 @@ def test_los_estados_se_escriben_sin_simbolos() -> None:
         vista.CORTADA_POR_TIEMPO,
     ):
         assert re.fullmatch(r"[\w ]+", texto), texto
+
+
+def test_las_opciones_de_horario_dicen_lo_mismo_en_todas_partes() -> None:
+    import interfaz_datos
+    import interfaz_dia
+
+    automatico, a_mano = "Que el planificador elija la hora", "Elegir yo la hora"
+    assert interfaz_dia.HORARIOS == [automatico, a_mano]
+    assert interfaz_datos.HORARIOS["flexible"] == automatico
+    assert interfaz_datos.HORARIOS["fijo"] == a_mano

@@ -174,7 +174,7 @@ def test_motivo_cuando_las_clases_no_dejan_sitio() -> None:
     conf = Configuracion(num_franjas=14)
     plan = resolver_cpsat([tarea("a", 2)], [evento("x", 0, 6), evento("y", 8, 14)], conf)
     assert plan.omitidas["a"] == (
-        "junto a las clases superaría el tope de 3 h de trabajo seguido"
+        "junto a los eventos fijos superaría el tope de 3 h de trabajo seguido"
     )
 
 
