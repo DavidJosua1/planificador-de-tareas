@@ -33,6 +33,11 @@ def indicadores(app: AppTest) -> dict[str, str]:
 def agregar_tarea(app: AppTest, nombre: str, **valores) -> AppTest:
     p = f"tarea_{app.session_state['version']}"
     app.text_input(key=f"{p}_nombre").set_value(nombre)
+    casillas = [campo for campo in valores if campo.startswith("con_")]
+    for campo in casillas:  # sus campos solo existen después de marcarlas
+        app.checkbox(key=f"{p}_{campo}").set_value(valores[campo])
+    if casillas:
+        app.run()
     for campo, valor in valores.items():
         clave = f"{p}_{campo}"
         if campo.startswith("con_") or campo in ("duro", "obligatoria"):

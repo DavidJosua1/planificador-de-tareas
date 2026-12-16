@@ -19,7 +19,7 @@ import altair as alt
 from pydantic import ValidationError
 
 from planificador.algoritmos_curso.flujo_maximo import comprobar_factibilidad
-from planificador.almacen import EventoSemanal, Hecha, Plantilla, Recurrente
+from planificador.almacen import EventoSemanal, Hecha, TareaFrecuente
 from planificador.ejecucion import (
     LIMITE_REPRODUCIBLE_S,
     SOLVERS,
@@ -227,33 +227,35 @@ def _horas(franjas: float) -> float:
     return round(franjas * MINUTOS_POR_FRANJA / 60, 2)
 
 
-def tabla_de_plantillas(plantillas: list[Plantilla]) -> Filas:
-    """Una fila por plantilla guardada."""
-    return [
-        {
-            "Plantilla": p.nombre,
-            "Horas": _horas(p.duracion),
-            "Prioridad": p.prioridad,
-            "Energía": p.energia,
-            "Categoría": p.categoria,
-        }
-        for p in plantillas
-    ]
+def resumen_de_tarea(tarea: TareaFrecuente) -> str:
+    """Cuándo entra la tarea y cuánto dura, en una línea."""
+    partes = [f"{_horas(tarea.duracion):g} h"]
+    if tarea.dias_semana:
+        partes.append(dias_en_palabras(tarea.dias_semana))
+    else:
+        partes.append("no se repite")
+    if tarea.hora:
+        partes.append(f"a las {tarea.hora:%H:%M}")
+    elif tarea.horario == "opcional":
+        partes.append("opcional")
+    else:
+        partes.append("flexible")
+    if tarea.desde and tarea.hasta:
+        partes.append(f"entre {tarea.desde:%H:%M} y {tarea.hasta:%H:%M}")
+    if tarea.hora_plazo:
+        partes.append(f"vence a las {tarea.hora_plazo:%H:%M}")
+    if not tarea.activa:
+        partes.append("desactivada")
+    return " · ".join(partes)
 
 
-def tabla_de_recurrentes(recurrentes: list[Recurrente]) -> Filas:
-    """Una fila por tarea recurrente, con sus días y su horario."""
-    return [
-        {
-            "Recurrente": r.nombre,
-            "Días": ", ".join(DIAS_SEMANA[d] for d in sorted(r.dias_semana)),
-            "Horas": _horas(r.duracion),
-            "Horario": f"{r.desde:%H:%M}-{r.hasta:%H:%M}" if r.desde and r.hasta else "",
-            "Vence": f"{r.hora_plazo:%H:%M}" if r.hora_plazo else "",
-            "Activa": "Sí" if r.activa else "No",
-        }
-        for r in recurrentes
-    ]
+def efecto_de_eliminar_tarea(tarea: TareaFrecuente) -> str:
+    """Qué deja de pasar si se elimina la tarea frecuente."""
+    if tarea.dias_semana and tarea.horario != "opcional":
+        efecto = f"se quita de todos los {dias_en_palabras(tarea.dias_semana, plural=True)}"
+    else:
+        efecto = "deja de estar en tus tareas frecuentes"
+    return f"«{tarea.nombre}» {efecto}. Lo que agregaste a mano no se toca."
 
 
 def texto_de_vigencia(evento: EventoSemanal) -> str:

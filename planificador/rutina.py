@@ -8,14 +8,15 @@ from collections.abc import Collection
 from datetime import date, datetime, time
 from typing import Any
 
-from planificador.almacen import Almacen, EventoSemanal, Recurrente
+from planificador.almacen import Almacen, EventoSemanal, TareaFrecuente
 from planificador.modelos import Configuracion, Dia, EventoFijo, Plan
 from planificador.tiempo import hora_a_franja
+from planificador.tope import rompe_el_tope
 
 Datos = dict[str, Any]
 
 
-def _tarea(recurrente: Recurrente, fecha: date) -> Datos:
+def _tarea(recurrente: TareaFrecuente, fecha: date) -> Datos:
     tarea: Datos = {
         "id": f"recurrente-{recurrente.id}",
         "nombre": recurrente.nombre,
@@ -28,6 +29,17 @@ def _tarea(recurrente: Recurrente, fecha: date) -> Datos:
         plazo = datetime.combine(fecha, recurrente.hora_plazo)
         tarea["plazo"] = plazo.isoformat(timespec="minutes")
         tarea["plazo_duro"] = recurrente.plazo_duro
+    if recurrente.hora is not None:
+        inicio = hora_a_franja(recurrente.hora)
+        fin = inicio + recurrente.duracion
+        # Clavada en su hora. El plazo es para que EDF la ubique antes que otras.
+        return {
+            **tarea,
+            "obligatoria": True,
+            "ventanas": [[inicio, fin]],
+            "plazo": fin,
+            "plazo_duro": True,
+        }
     if recurrente.obligatoria:
         tarea["obligatoria"] = True
     if recurrente.desde is not None and recurrente.hasta is not None:
@@ -77,6 +89,18 @@ def _pausa(evento: Datos, num_franjas: int) -> Datos | None:
     }
 
 
+def _es_de_hora_fija(tarea: Datos) -> bool:
+    ventanas = tarea.get("ventanas") or []
+    return (
+        tarea["id"].startswith("recurrente-")
+        and bool(tarea.get("obligatoria"))
+        and bool(tarea.get("plazo_duro"))
+        and len(ventanas) == 1
+        and ventanas[0][1] - ventanas[0][0] == tarea["duracion"]
+        and tarea.get("plazo") == ventanas[0][1]
+    )
+
+
 def es_pausa(tarea: Datos) -> bool:
     """Si esta tarea del día es en realidad un evento fijo de tipo pausa."""
     return (
@@ -86,7 +110,10 @@ def es_pausa(tarea: Datos) -> bool:
 
 
 def separar_pausas(dia: Dia, plan: Plan) -> tuple[Dia, Plan]:
-    """El día y su plan con los descansos fijos de vuelta como eventos.
+    """El día y su plan como se muestran y se simulan.
+
+    Los descansos fijos vuelven a ser eventos, y las tareas de horario fijo pierden
+    el plazo, que solo existe para el solver.
 
     Es lo que se muestra y lo que se simula: un almuerzo no tarda un 25 % más.
     """
@@ -99,7 +126,13 @@ def separar_pausas(dia: Dia, plan: Plan) -> tuple[Dia, Plan]:
             for t in pausas
         ),
     ]
-    tareas = [t for t in dia.tareas if t.id not in ids]
+    tareas = [
+        t.model_copy(update={"plazo": None, "plazo_duro": False})
+        if _es_de_hora_fija(t.model_dump())
+        else t
+        for t in dia.tareas
+        if t.id not in ids
+    ]
     asignaciones = [a for a in plan.asignaciones if a.id_tarea not in ids]
     return (
         dia.model_copy(update={"tareas": tareas, "eventos": eventos}),
@@ -179,15 +212,42 @@ def armar_con_avisos(fecha: date, almacen: Almacen) -> tuple[Datos, list[str]]:
     eventos += a_mano["eventos"]
     eventos.sort(key=lambda e: _franjas(e).start)
 
-    tareas = [
-        _tarea(r, fecha)
-        for r in almacen.listar(Recurrente)
-        if r.activa and dia_semana in r.dias_semana
-    ]
-    tareas = [t for t in tareas if t["id"] not in quitados["tareas"]] + a_mano["tareas"]
-    tareas += pausas
+    conf = Configuracion()
+    de_eventos = {f for e in eventos for f in _franjas(e)}
+    de_pausas = {f for p in pausas for f in range(*p["ventanas"][0])}
+    de_fijas: set[int] = set()  # franjas de trabajo de las fijas ya aceptadas
+    tomadas = de_eventos | de_pausas
+    tareas = []
+    for frecuente in almacen.listar(TareaFrecuente):
+        if not frecuente.activa or frecuente.horario == "opcional":
+            continue
+        if dia_semana not in frecuente.dias_semana:
+            continue
+        tarea = _tarea(frecuente, fecha)
+        if tarea["id"] in quitados["tareas"]:
+            continue
+        if frecuente.horario == "fijo":
+            franjas = set(range(*tarea["ventanas"][0]))
+            es_trabajo = frecuente.categoria not in conf.categorias_descanso
+            if franjas & tomadas:
+                avisos.append(
+                    f"«{frecuente.nombre}» no entra este día: a las {frecuente.hora:%H:%M} "
+                    "ya tienes otra cosa."
+                )
+                continue
+            if es_trabajo and rompe_el_tope(de_fijas | franjas, de_eventos, conf):
+                avisos.append(
+                    f"«{frecuente.nombre}» no entra este día: a las {frecuente.hora:%H:%M} "
+                    "quedaría pegada a más de 3 h de trabajo seguido."
+                )
+                continue
+            tomadas |= franjas
+            if es_trabajo:
+                de_fijas |= franjas
+        tareas.append(tarea)
+    tareas += [*a_mano["tareas"], *pausas]
     ocupadas = {f for e in eventos for f in _franjas(e)}
-    ocupadas |= {f for p in pausas for f in range(*p["ventanas"][0])}
+    ocupadas |= de_pausas
     for tarea in a_mano["tareas"]:
         if not _cabe(tarea, ocupadas):
             avisos.append(

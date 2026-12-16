@@ -1,4 +1,4 @@
-"""Persistencia local en SQLite: plantillas, recurrentes, eventos fijos y tareas hechas.
+"""Persistencia local en SQLite: tareas frecuentes, eventos fijos y tareas hechas.
 
 Aquí solo se guarda y se lee. Armar un día con estos datos le toca a otro módulo,
 y los solvers no saben que existe la base.
@@ -23,6 +23,7 @@ from pydantic import Field, field_validator, model_validator
 from planificador.aprendizaje import RegistroDuracion
 from planificador.modelos import (
     PRIORIDAD_MAXIMA,
+    Configuracion,
     Identificador,
     ModeloBase,
     NivelEnergia,
@@ -197,8 +198,13 @@ Nombre = Annotated[str, Field(min_length=1)]
 DiaSemana = Annotated[int, Field(ge=0, le=6)]  # 0 es lunes, como `date.weekday()`
 
 
-class Plantilla(ModeloBase):
-    """Datos de una tarea que se reutiliza. `id` es None hasta que se guarda."""
+class TareaFrecuente(ModeloBase):
+    """Tarea que se guarda para usarla muchas veces. `id` es None hasta que se guarda.
+
+    Sin días de la semana no se repite. El horario dice cómo entra al día: "fijo" a
+    su `hora`, "flexible" donde decida el solver (dentro de `desde`-`hasta`, si se
+    dan) y "opcional" solo cuando el usuario la agrega.
+    """
 
     id: int | None = None
     nombre: Nombre
@@ -206,17 +212,9 @@ class Plantilla(ModeloBase):
     prioridad: Annotated[int, Field(ge=1, le=PRIORIDAD_MAXIMA)] = 3
     energia: NivelEnergia = "media"
     categoria: Nombre = "general"
-
-    @field_validator("nombre", "categoria", mode="before")
-    @classmethod
-    def _sin_espacios(cls, valor: Any) -> Any:
-        return valor.strip() if isinstance(valor, str) else valor
-
-
-class Recurrente(Plantilla):
-    """Tarea que toca ciertos días de la semana."""
-
-    dias_semana: Annotated[frozenset[DiaSemana], Field(min_length=1)]
+    dias_semana: frozenset[DiaSemana] = frozenset()
+    horario: Literal["fijo", "flexible", "opcional"] = "flexible"
+    hora: time | None = None  # solo con horario fijo
     desde: time | None = None  # ventana opcional: `desde` y `hasta` van juntos
     hasta: time | None = None
     hora_plazo: time | None = None  # vence ese mismo día a esta hora
@@ -224,16 +222,31 @@ class Recurrente(Plantilla):
     obligatoria: bool = False
     activa: bool = True
 
+    @field_validator("nombre", "categoria", mode="before")
+    @classmethod
+    def _sin_espacios(cls, valor: Any) -> Any:
+        return valor.strip() if isinstance(valor, str) else valor
+
     @model_validator(mode="after")
-    def _revisar_horario(self) -> "Recurrente":
+    def _revisar_horario(self) -> "TareaFrecuente":
+        if self.horario == "fijo":
+            if self.hora is None:
+                raise ValueError("una tarea de horario fijo necesita su hora")
+            if self.desde or self.hasta or self.hora_plazo:
+                raise ValueError("una tarea de horario fijo no lleva ventana ni plazo")
+            inicio = hora_a_franja(self.hora)
+            if inicio < 0 or inicio + self.duracion > Configuracion().num_franjas:
+                raise ValueError("la tarea no cabe en el día a esa hora")
+        elif self.hora is not None:
+            raise ValueError("solo una tarea de horario fijo lleva hora")
         if (self.desde is None) != (self.hasta is None):
             raise ValueError("la ventana necesita hora de inicio y hora de fin")
-        if self.desde is not None and self.hasta is not None and self.hasta <= self.desde:
-            raise ValueError("la ventana debe terminar después de empezar")
         if self.desde is not None and self.hasta is not None:
-            primera = hora_a_franja(self.desde, redondeo="arriba")
+            if self.hasta <= self.desde:
+                raise ValueError("la ventana debe terminar después de empezar")
             if hora_a_franja(self.desde) < 0:
                 raise ValueError("la ventana empieza antes del inicio del día")
+            primera = hora_a_franja(self.desde, redondeo="arriba")
             if hora_a_franja(self.hasta) - primera < self.duracion:
                 raise ValueError("la tarea no cabe entera en su ventana")
         if self.plazo_duro and self.hora_plazo is None:
@@ -324,24 +337,8 @@ def ruta_configurada() -> Path:
     return Path(valor).expanduser() if valor else RUTA_PREDETERMINADA
 
 
-Guardable = TypeVar("Guardable", Plantilla, Recurrente, EventoSemanal)
-# Plantillas y recurrentes son dos vistas de la misma tabla: una plantilla no se
-# repite y una recurrente sí.
-_TABLAS: dict[type, str] = {
-    Plantilla: "tareas_guardadas",
-    Recurrente: "tareas_guardadas",
-    EventoSemanal: "clases",
-}
-_FILTROS: dict[type, str] = {
-    Plantilla: "dias_semana = ''",
-    Recurrente: "dias_semana != ''",
-    EventoSemanal: "TRUE",
-}
-_COLUMNAS_FIJAS: dict[type, dict[str, Any]] = {
-    Plantilla: {"horario": "opcional"},
-    Recurrente: {"horario": "flexible"},
-    EventoSemanal: {},
-}
+Guardable = TypeVar("Guardable", TareaFrecuente, EventoSemanal)
+_TABLAS: dict[type, str] = {TareaFrecuente: "tareas_guardadas", EventoSemanal: "clases"}
 
 
 def _a_columna(valor: Any) -> Any:
@@ -358,7 +355,8 @@ def _desde_fila(tipo: type[Guardable], fila: sqlite3.Row) -> Guardable:
     # La tabla puede tener columnas que este tipo no usa.
     datos = {campo: fila[campo] for campo in tipo.model_fields}
     if "dias_semana" in datos:
-        datos["dias_semana"] = datos["dias_semana"].split(",")
+        dias = datos["dias_semana"]  # vacío: no se repite
+        datos["dias_semana"] = dias.split(",") if dias else []
     return tipo.model_validate(datos)
 
 
@@ -425,7 +423,7 @@ class Almacen:
             conexion.row_factory = sqlite3.Row
             return conexion.execute(consulta, parametros).fetchall()
 
-    # --- Plantillas, recurrentes y eventos ------------------------------------
+    # --- Tareas frecuentes y eventos fijos ------------------------------------
 
     def guardar(self, elemento: Guardable) -> Guardable:
         """Crea el elemento (sin `id`) o lo reemplaza (con `id`). Devuelve lo guardado."""
@@ -434,7 +432,6 @@ class Almacen:
         # Se valida otra vez: `model_copy(update=...)` no valida.
         elemento = tipo.model_validate(elemento.model_dump())
         datos = {c: _a_columna(v) for c, v in elemento if c != "id"}
-        nuevos = {**datos, **_COLUMNAS_FIJAS[tipo]}
         with self._transaccion() as conexion:
             if isinstance(elemento, EventoSemanal):
                 for fila in conexion.execute(
@@ -448,14 +445,14 @@ class Almacen:
                         )
             if elemento.id is None:
                 cursor = conexion.execute(
-                    f"INSERT INTO {tabla} ({', '.join(nuevos)}) "
-                    f"VALUES ({', '.join('?' * len(nuevos))})",
-                    tuple(nuevos.values()),
+                    f"INSERT INTO {tabla} ({', '.join(datos)}) "
+                    f"VALUES ({', '.join('?' * len(datos))})",
+                    tuple(datos.values()),
                 )
                 return elemento.model_copy(update={"id": cursor.lastrowid})
             cursor = conexion.execute(
                 f"UPDATE {tabla} SET {', '.join(f'{c} = ?' for c in datos)} "
-                f"WHERE id = ? AND {_FILTROS[tipo]}",
+                "WHERE id = ?",
                 (*datos.values(), elemento.id),
             )
             if cursor.rowcount == 0:
@@ -464,14 +461,14 @@ class Almacen:
 
     def listar(self, tipo: type[Guardable]) -> list[Guardable]:
         """Todos los elementos de ese tipo, en el orden en que se crearon."""
-        filas = self._leer(f"SELECT * FROM {_TABLAS[tipo]} WHERE {_FILTROS[tipo]} ORDER BY id")
+        filas = self._leer(f"SELECT * FROM {_TABLAS[tipo]} ORDER BY id")
         return [_desde_fila(tipo, fila) for fila in filas]
 
     def borrar(self, tipo: type[Guardable], id: int) -> bool:
         """Borra el elemento. Devuelve False si no existía."""
         with self._transaccion() as conexion:
             cursor = conexion.execute(
-                f"DELETE FROM {_TABLAS[tipo]} WHERE id = ? AND {_FILTROS[tipo]}", (id,)
+                f"DELETE FROM {_TABLAS[tipo]} WHERE id = ?", (id,)
             )
             return cursor.rowcount > 0
 

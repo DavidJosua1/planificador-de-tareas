@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from planificador.almacen import Almacen, EventoSemanal, Hecha, Plantilla, Recurrente
+from planificador.almacen import Almacen, EventoSemanal, Hecha, TareaFrecuente
 
 APP = str(Path(__file__).parent.parent / "app.py")
 LUNES = date(2026, 12, 14)
@@ -32,16 +32,6 @@ def tabla(app: AppTest, columna: str):
     return next((d.value for d in app.dataframe if columna in d.value.columns), None)
 
 
-def prefijo(app: AppTest, seccion: str, id: int | None = None) -> str:
-    version = app.session_state["version_datos"] if "version_datos" in app.session_state else 0
-    return f"{seccion}_{id or 'nuevo'}_{version}"
-
-
-def elegir(app: AppTest, seccion: str, id: int) -> AppTest:
-    caja = next(s for s in app.selectbox if (s.key or "").startswith(f"elegir_{seccion}_"))
-    return caja.set_value(id).run()
-
-
 def abrir_mi_dia(app: AppTest, fecha: date = LUNES) -> AppTest:
     app.selectbox(key="origen").set_value("Mi día").run()
     clave = f"fecha_{app.session_state['version']}"
@@ -52,68 +42,154 @@ def nombres(app: AppTest) -> list[str]:
     return [t["nombre"] for t in app.session_state["datos"]["tareas"]]
 
 
-def recurrente(nombre: str = "Repaso", dia: int = 0) -> Recurrente:
-    return Almacen().guardar(Recurrente(nombre=nombre, duracion=2, dias_semana={dia}))
+def recurrente(nombre: str = "Repaso", dia: int = 0) -> TareaFrecuente:
+    return Almacen().guardar(TareaFrecuente(nombre=nombre, duracion=2, dias_semana={dia}))
+
+
+def frecuente(**campos) -> TareaFrecuente:
+    valores = {"nombre": "Leer paper", "duracion": 3, "horario": "opcional"}
+    return Almacen().guardar(TareaFrecuente(**{**valores, **campos}))
 
 
 def test_estan_las_pestanas_nuevas(app: AppTest) -> None:
     assert [t.label for t in app.tabs] == [
         "Día", "Plan", "Algoritmos del curso",
-        "Plantillas", "Recurrentes", "Eventos fijos", "Historial",
+        "Tareas frecuentes", "Eventos fijos", "Historial",
     ]
 
 
-def test_crear_una_plantilla_y_verla_tras_reiniciar(app: AppTest) -> None:
-    app.text_input(key=f"{prefijo(app, 'plantillas')}_nombre").set_value("Leer paper")
-    pulsar(app, "Guardar plantilla")
-    assert list(tabla(abrir(), "Plantilla")["Plantilla"]) == ["Leer paper"]
+def menu_de_tarea(app: AppTest, id_: int, accion: str) -> AppTest:
+    caja = next(m for m in app.get("menu_button") if m.key == f"menu_tareas_{id_}")
+    app = caja.click(accion).run()
+    assert not app.exception
+    return app
 
 
-def test_una_plantilla_sin_nombre_muestra_el_error(app: AppTest) -> None:
-    app = pulsar(app, "Guardar plantilla")
-    assert any("nombre" in e.value for e in app.error)
-    assert Almacen().listar(Plantilla) == []
+def campo(app: AppTest, nombre: str) -> str:
+    return f"frecuente_{app.session_state['dialogo'][3]}_{nombre}"
 
 
-def test_agregar_una_plantilla_al_dia_abierto() -> None:
-    guardada = Almacen().guardar(Plantilla(nombre="Leer paper", duracion=3))
-    app = pulsar(elegir(abrir(), "plantillas", guardada.id), "Agregar al día abierto")
+def etiquetas_del_dialogo(app: AppTest) -> set[str]:
+    """Etiquetas de los campos del formulario de tarea frecuente que se ven."""
+    widgets = [*app.time_input, *app.checkbox, *app.multiselect]
+    return {w.label for w in widgets if (w.key or "").startswith("frecuente_")}
+
+
+def test_el_formulario_de_tarea_no_aparece_hasta_pedirlo(app: AppTest) -> None:
+    assert not [t for t in app.text_input if (t.key or "").startswith("frecuente_")]
+    app = pulsar(app, "Nueva tarea")
+    assert [t for t in app.text_input if (t.key or "").startswith("frecuente_")]
+
+
+def test_los_campos_opcionales_de_la_tarea_estan_ocultos(app: AppTest) -> None:
+    app = pulsar(app, "Nueva tarea")
+    assert etiquetas_del_dialogo(app) == {
+        "Solo en un horario", "Tiene plazo", "La tarea es obligatoria"
+    }
+
+
+@pytest.mark.parametrize(
+    ("casilla", "aparecen"),
+    [
+        ("con_ventana", {"Desde", "Hasta"}),
+        ("con_plazo", {"Vence ese día a las", "El plazo es obligatorio (duro)"}),
+    ],
+)
+def test_cada_casilla_muestra_solo_sus_campos(
+    app: AppTest, casilla: str, aparecen: set[str]
+) -> None:
+    app = pulsar(app, "Nueva tarea")
+    antes = etiquetas_del_dialogo(app)
+    app.checkbox(key=campo(app, casilla)).check().run()
+    assert etiquetas_del_dialogo(app) - antes == aparecen
+    app.checkbox(key=campo(app, casilla)).uncheck().run()
+    assert etiquetas_del_dialogo(app) == antes
+
+
+def test_los_dias_solo_aparecen_si_se_repite(app: AppTest) -> None:
+    app = pulsar(app, "Nueva tarea")
+    app.radio(key=campo(app, "repetir")).set_value("Días de la semana").run()
+    assert "Días de la semana" in etiquetas_del_dialogo(app)
+
+
+def test_con_horario_fijo_solo_se_pide_la_hora(app: AppTest) -> None:
+    app = pulsar(app, "Nueva tarea")
+    app.selectbox(key=campo(app, "horario")).set_value("fijo").run()
+    assert etiquetas_del_dialogo(app) == {"A las"}
+
+
+def test_crear_una_tarea_frecuente_y_verla_tras_reiniciar(app: AppTest) -> None:
+    app = pulsar(app, "Nueva tarea")
+    app.text_input(key=campo(app, "nombre")).set_value("Gimnasio")
+    app.radio(key=campo(app, "repetir")).set_value("Días de la semana").run()
+    app.multiselect(key=campo(app, "dias")).set_value([0, 2])
+    app = pulsar(app, "Guardar")
+    (guardada,) = Almacen().listar(TareaFrecuente)
+    assert (guardada.nombre, guardada.dias_semana, guardada.horario) == (
+        "Gimnasio", {0, 2}, "flexible"
+    )
+    assert any(m.value == "**Gimnasio**" for m in abrir().markdown)
+
+
+def test_una_tarea_sin_nombre_deja_el_dialogo_abierto(app: AppTest) -> None:
+    app = pulsar(pulsar(app, "Nueva tarea"), "Guardar")
+    assert any("ponle un nombre" in e.value for e in app.error)
+    assert "dialogo" in app.session_state
+    assert Almacen().listar(TareaFrecuente) == []
+
+
+def test_editar_una_tarea_abre_el_dialogo_lleno_y_no_crea_otra() -> None:
+    guardada = frecuente(horario="flexible", dias_semana={0}, desde=time(16), hasta=time(21))
+    app = menu_de_tarea(abrir(), guardada.id, "Editar")
+    assert app.text_input(key=campo(app, "nombre")).value == "Leer paper"
+    assert app.time_input(key=campo(app, "desde")).value == time(16)
+    app.text_input(key=campo(app, "nombre")).set_value("Leer libro")
+    app.checkbox(key=campo(app, "activa")).uncheck()
+    pulsar(app, "Guardar")
+    assert Almacen().listar(TareaFrecuente) == [
+        guardada.model_copy(update={"nombre": "Leer libro", "activa": False})
+    ]
+
+
+def test_el_menu_de_una_tarea_solo_tiene_editar_y_eliminar() -> None:
+    frecuente()
+    assert [list(m.options) for m in abrir().get("menu_button")] == [["Editar", "Eliminar"]]
+
+
+def test_eliminar_una_tarea_pide_confirmacion_y_dice_que_afecta() -> None:
+    guardada = frecuente(horario="flexible", dias_semana={1, 3})
+    app = menu_de_tarea(abrir(), guardada.id, "Eliminar")
+    assert any("se quita de todos los martes y jueves" in m.value for m in app.markdown)
+    assert Almacen().listar(TareaFrecuente) == [guardada]
+    pulsar(app, "Eliminar")
+    assert Almacen().listar(TareaFrecuente) == []
+
+
+def test_agregar_una_tarea_opcional_al_dia_abierto() -> None:
+    frecuente()
+    app = pulsar(abrir(), "Agregar al día")
     ultima = app.session_state["datos"]["tareas"][-1]
     assert (ultima["nombre"], ultima["duracion"]) == ("Leer paper", 3)
 
 
-def test_crear_una_recurrente(app: AppTest) -> None:
-    p = prefijo(app, "recurrentes")
-    app.text_input(key=f"{p}_nombre").set_value("Gimnasio")
-    app.multiselect(key=f"{p}_dias").set_value([0, 2])
-    pulsar(app, "Guardar recurrente")
-    (guardada,) = Almacen().listar(Recurrente)
-    assert (guardada.nombre, guardada.dias_semana) == ("Gimnasio", {0, 2})
+def test_una_tarea_que_se_repite_no_tiene_boton_de_agregar() -> None:
+    frecuente(horario="flexible", dias_semana={0})
+    assert not any(b.label == "Agregar al día" for b in abrir().button)
 
 
-def test_editar_una_recurrente_no_crea_otra() -> None:
-    guardada = recurrente()
-    app = elegir(abrir(), "recurrentes", guardada.id)
-    p = prefijo(app, "recurrentes", guardada.id)
-    app.text_input(key=f"{p}_nombre").set_value("Repaso de cálculo")
-    app.checkbox(key=f"{p}_activa").set_value(False)
-    pulsar(app, "Guardar recurrente")
-    assert Almacen().listar(Recurrente) == [
-        guardada.model_copy(update={"nombre": "Repaso de cálculo", "activa": False})
-    ]
+def test_los_campos_opcionales_de_agregar_tarea_estan_ocultos(app: AppTest) -> None:
+    p = f"tarea_{app.session_state['version']}"
+    ocultos = {f"{p}_{c}" for c in ("fecha", "hora", "duro", "desde", "hasta")}
 
+    def visibles() -> set[str]:
+        return {w.key for w in [*app.time_input, *app.date_input, *app.checkbox]} & ocultos
 
-@pytest.mark.parametrize(
-    ("seccion", "elemento"),
-    [
-        ("plantillas", Plantilla(nombre="x", duracion=1)),
-        ("recurrentes", Recurrente(nombre="x", duracion=1, dias_semana={0})),
-    ],
-)
-def test_borrar(seccion: str, elemento) -> None:
-    guardado = Almacen().guardar(elemento)
-    pulsar(elegir(abrir(), seccion, guardado.id), "Sí, borrar")
-    assert Almacen().listar(type(elemento)) == []
+    assert visibles() == set()
+    app.checkbox(key=f"{p}_con_plazo").check().run()
+    assert visibles() == {f"{p}_{c}" for c in ("fecha", "hora", "duro")}
+    app.checkbox(key=f"{p}_con_plazo").uncheck().run()
+    app.checkbox(key=f"{p}_con_ventana").check().run()
+    assert visibles() == {f"{p}_{c}" for c in ("desde", "hasta")}
 
 
 def evento_guardado(**campos) -> EventoSemanal:
@@ -330,9 +406,8 @@ def test_volver_a_armar_trae_lo_quitado_y_conserva_lo_agregado() -> None:
 
 
 def test_una_plantilla_agregada_a_mi_dia_se_guarda() -> None:
-    guardada = Almacen().guardar(Plantilla(nombre="Leer paper", duracion=2))
-    app = elegir(abrir_mi_dia(abrir()), "plantillas", guardada.id)
-    pulsar(app, "Agregar al día abierto")
+    frecuente()
+    pulsar(abrir_mi_dia(abrir()), "Agregar al día")
     assert nombres(abrir_mi_dia(abrir())) == ["Leer paper"]
 
 

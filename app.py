@@ -129,9 +129,9 @@ def al_agregar_tarea(p: str) -> None:
             energia=estado[f"{p}_energia"],
             categoria=estado[f"{p}_categoria"],
             plazo=plazo,
-            plazo_duro=estado[f"{p}_duro"],
+            plazo_duro=bool(plazo) and estado[f"{p}_duro"],
             obligatoria=estado[f"{p}_obligatoria"],
-            depende_de=estado[f"{p}_depende"],
+            depende_de=estado.get(f"{p}_depende", []),
             ventana=ventana,
         )
 
@@ -193,7 +193,8 @@ def seccion_tareas(dia: Dia) -> None:
 
     p = f"tarea_{v}"
     with st.expander("Agregar tarea", expanded=not dia.tareas or "error_tarea" in estado):
-        with st.form(f"form_{p}"):
+        # Sin `st.form`: dentro de uno, marcar una casilla no muestra sus campos.
+        with st.container():
             st.text_input("Nombre", key=f"{p}_nombre")
             a, b, c = st.columns(3)
             a.number_input(
@@ -206,20 +207,23 @@ def seccion_tareas(dia: Dia) -> None:
                 "Categoría", "general", key=f"{p}_categoria",
                 help='Las tareas "comida" o "descanso" cuentan como pausa.',
             )
-            st.multiselect(
-                "Depende de", list(nombres), format_func=nombres.get, key=f"{p}_depende"
-            )
-            a, b, c = st.columns(3)
-            a.checkbox("Tiene plazo", key=f"{p}_con_plazo")
-            b.date_input("Fecha del plazo", dia.fecha, format="DD/MM/YYYY", key=f"{p}_fecha")
-            c.time_input("Hora del plazo", time(22, 0), step=MEDIA_HORA, key=f"{p}_hora")
-            st.checkbox("El plazo es obligatorio (duro)", key=f"{p}_duro")
+            if nombres:
+                st.multiselect(
+                    "Depende de", list(nombres), format_func=nombres.get, key=f"{p}_depende"
+                )
+            if st.checkbox("Tiene plazo", key=f"{p}_con_plazo"):
+                a, b = st.columns(2)
+                a.date_input("Fecha del plazo", dia.fecha, format="DD/MM/YYYY", key=f"{p}_fecha")
+                b.time_input("Hora del plazo", time(22, 0), step=MEDIA_HORA, key=f"{p}_hora")
+                st.checkbox("El plazo es obligatorio (duro)", key=f"{p}_duro")
             st.checkbox("La tarea es obligatoria", key=f"{p}_obligatoria")
-            a, b, c = st.columns(3)
-            a.checkbox("Solo en un horario", key=f"{p}_con_ventana")
-            b.time_input("Desde", dia.configuracion.inicio_dia, step=MEDIA_HORA, key=f"{p}_desde")
-            c.time_input("Hasta", time(22, 0), step=MEDIA_HORA, key=f"{p}_hasta")
-            st.form_submit_button("Agregar tarea", on_click=al_agregar_tarea, args=(p,))
+            if st.checkbox("Solo en un horario", key=f"{p}_con_ventana"):
+                a, b = st.columns(2)
+                a.time_input(
+                    "Desde", dia.configuracion.inicio_dia, step=MEDIA_HORA, key=f"{p}_desde"
+                )
+                b.time_input("Hasta", time(22, 0), step=MEDIA_HORA, key=f"{p}_hasta")
+            st.button("Agregar tarea", key=f"{p}_agregar", on_click=al_agregar_tarea, args=(p,))
         if "error_tarea" in estado:
             st.error(estado.error_tarea)
 

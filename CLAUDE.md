@@ -91,8 +91,8 @@ planificador/
 │   │   └── mochila.py          # selección de tareas con programación dinámica
 │   ├── riesgo.py               # simulación de Monte Carlo
 │   ├── aprendizaje.py          # corrección de duraciones por categoría
-│   ├── almacen.py              # persistencia en SQLite: plantillas, recurrentes, clases, hechas
-│   ├── rutina.py               # arma el día de una fecha con las recurrentes y las clases
+│   ├── almacen.py              # persistencia en SQLite: tareas frecuentes, eventos fijos, hechas
+│   ├── rutina.py               # arma el día de una fecha con lo guardado y lo agregado a mano
 │   ├── replanificacion.py      # replanificación estable con AddHint
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija
@@ -110,7 +110,7 @@ planificador/
 ├── .streamlit/config.toml      # sin telemetría ni pregunta de correo
 ├── assets/styles.css           # estilos de la interfaz que el tema no cubre
 ├── app.py                      # interfaz Streamlit: solo widgets y estado
-└── interfaz_datos.py           # pestañas de plantillas, recurrentes, horario e historial
+└── interfaz_datos.py           # pestañas de tareas frecuentes, eventos fijos e historial
 ```
 
 ## Convenciones del dominio
@@ -320,19 +320,20 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 1. ✅ Paso 1: `almacen.py`.
 2. ✅ Paso 2: `rutina.py`.
 3. ✅ Paso 3: primera versión de las pestañas y de "Mi día".
-4. **Etapa A — usabilidad** (hechos: A1 migración al esquema 2, A2 cambios a mano por fecha y A3 eventos fijos):
+4. **Etapa A — usabilidad** (hechos: A1 migración al esquema 2, A2 cambios a mano por fecha, A3 eventos fijos y A4 tareas frecuentes):
    - "Clases" pasa a ser **Eventos fijos**, con vigencia (desde/hasta) opcional y uno o varios días de la semana. Todo evento tiene un tipo, *ocupado* (clase, trabajo, cita) o *pausa* (almuerzo, descanso): como los eventos cuentan como trabajo para el tope, uno de pausa llega al día como tarea obligatoria de categoría pausa con ventana exacta, sin tocar los solvers;
-   - plantillas y recurrentes se unen en **Tareas guardadas**, con repetición (nunca o días de la semana) y horario (fijo, flexible u opcional). Las opcionales son sugerencias del día que se agregan ajustando la hora. La migración conserva lo ya guardado;
+   - plantillas y recurrentes se unen en **Tareas frecuentes**, con repetición (nunca o días de la semana) y horario (fijo, flexible u opcional). Las opcionales son sugerencias del día que se agregan ajustando la hora. La migración conserva lo ya guardado;
    - los campos de ventana, vigencia y plazo solo aparecen con su casilla marcada; sin selectores de una sola opción;
-   - ningún texto asume que el usuario tiene clases: se habla de eventos fijos (clases, trabajo, almuerzo, citas) y de tareas guardadas. Sin selector "¿Qué quieres hacer?";
+   - ningún texto asume que el usuario tiene clases: se habla de eventos fijos (clases, trabajo, almuerzo, citas) y de tareas frecuentes. Sin selector "¿Qué quieres hacer?";
    - los formularios no aparecen por defecto: un botón ("Nuevo evento", "Nueva tarea") abre un `st.dialog` solo con ese formulario;
-   - cada fila (eventos en A3, tareas guardadas en A4, tareas del día en A5) tiene un menú "⋯" (`st.menu_button`) solo con Editar y Eliminar. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
+   - cada fila (eventos en A3, tareas frecuentes en A4, tareas del día en A5) tiene un menú "⋯" (`st.menu_button`) solo con Editar y Eliminar. Editar abre el mismo diálogo ya lleno y Eliminar pide confirmación diciendo qué afecta ("se quita de todos los martes"). Sin clic derecho: requeriría un componente JavaScript propio;
    - en el riesgo y en el gráfico, un evento de pausa se trata como evento fijo: no se le simula la duración;
-   - "Agregar tarea" permite partir de una tarea guardada;
+   - "Agregar tarea" permite partir de una tarea frecuente;
+   - una tarea de horario fijo que ese día choca con un evento o rompería el tope se deja fuera con un aviso, para no volver infactible el día entero;
    - **las tareas agregadas a mano nunca se borran** al rearmar el día, cambiar de fecha o de origen ni reiniciar la app: se guardan por fecha. Si chocan con lo guardado, se avisa.
 5. **Etapa B — días guardados y calendario**:
    - guardar el plan de una fecha y volver a abrirlo tal como se calculó, sin volver a resolver;
-   - vista semanal con eventos fijos, tareas guardadas y planes. La librería (Altair o `streamlit-calendar`) la decide el usuario tras la evaluación; no se instala nada antes.
+   - vista semanal con eventos fijos, tareas frecuentes y planes. La librería (Altair o `streamlit-calendar`) la decide el usuario tras la evaluación; no se instala nada antes.
 6. **Etapa C — exportar a Google Calendar**: archivo `.ics` de un día o una semana, con recordatorios, escrito con la biblioteca estándar. Antes de construir la interfaz se comprueba con una importación real si Google respeta los `VALARM` (su documentación no lo dice). La sincronización por API queda fuera.
 7. **Paso 4**: "Marcar como hecha".
 8. **Paso 5**: conexión con `aprendizaje.py`.
@@ -340,8 +341,8 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
 **Alcance y decisiones**
 
 - SQLite con `sqlite3` de la biblioteca estándar, sin dependencias nuevas. La base es local, fuera de git; su ruta es `datos/planificador.db` o la de la variable de entorno `PLANIFICADOR_BD`. Los tests usan una temporal.
-- Se guardan: tareas guardadas, eventos fijos semanales, tareas agregadas a mano por fecha, planes de días concretos y tareas hechas con su duración real.
-- Armar un día: dada una fecha, las tareas guardadas y los eventos fijos que le tocan producen un día en el mismo formato de los JSON, que valida `Dia`.
+- Se guardan: tareas frecuentes, eventos fijos semanales, tareas agregadas a mano por fecha, planes de días concretos y tareas hechas con su duración real.
+- Armar un día: dada una fecha, las tareas frecuentes y los eventos fijos que le tocan producen un día en el mismo formato de los JSON, que valida `Dia`.
 - Las tareas hechas son el historial de `aprendizaje.py`: sus factores llegan a `corregir_duraciones` y a `simular_riesgo`. Se guarda siempre la duración **estimada original**, nunca la corregida, para que el factor no se aplique sobre sí mismo.
 - Si la corrección haría pasar una tarea del tope de 3 h, esa tarea se planifica con su duración estimada y se muestra un aviso; el riesgo sigue usando el factor completo. **Es temporal**: en la fase 8 la tarea se partirá en bloques de máximo 3 h.
 - Interfaz: pestañas para gestionar lo guardado y el historial, y un botón "Marcar como hecha" que pide la duración real.

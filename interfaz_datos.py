@@ -1,4 +1,4 @@
-"""Pestañas de lo que se guarda: plantillas, recurrentes, eventos fijos e historial.
+"""Pestañas de lo que se guarda: tareas frecuentes, eventos fijos e historial.
 
 Solo widgets y estado, como `app.py`. Guardar y validar le toca a
 `planificador.almacen`; las tablas se arman en `planificador.presentacion`.
@@ -6,13 +6,13 @@ Solo widgets y estado, como `app.py`. Guardar y validar le toca a
 
 import sqlite3
 from collections.abc import Callable
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import streamlit as st
 
 from planificador import presentacion as vista
-from planificador.almacen import Almacen, EventoSemanal, Plantilla, Recurrente
+from planificador.almacen import Almacen, EventoSemanal, TareaFrecuente
 from planificador.tiempo import MINUTOS_POR_FRANJA
 
 # Todo lo que puede fallar al leer o escribir la base. `ValueError` incluye la
@@ -53,194 +53,6 @@ def _intentar(seccion: str, accion: Callable[[], Any]) -> None:
 def _mostrar_error(seccion: str) -> None:
     if f"error_{seccion}" in estado:
         st.error(estado[f"error_{seccion}"])
-
-
-def _elegir(tipo: type, seccion: str, singular: str) -> tuple[list, Any]:
-    """Los elementos guardados y el que se está editando (None: uno nuevo)."""
-    elementos = Almacen().listar(tipo)
-    por_id = {e.id: e for e in elementos}
-    elegido = st.selectbox(
-        "Qué quieres hacer",
-        [None, *por_id],
-        format_func=lambda i: f"Crear {singular}" if i is None else f"Editar: {por_id[i].nombre}",
-        key=f"elegir_{seccion}_{_version()}",
-    )
-    return elementos, por_id.get(elegido)
-
-
-def _prefijo(seccion: str, actual: Any) -> str:
-    return f"{seccion}_{actual.id if actual else 'nuevo'}_{_version()}"
-
-
-def _boton_borrar(tipo: type, seccion: str, actual: Any) -> None:
-    with st.popover(f"Borrar «{actual.nombre}»"):
-        st.write("Se borra de forma definitiva.")
-        st.button(
-            "Sí, borrar",
-            key=f"borrar_{seccion}",
-            on_click=_intentar,
-            args=(seccion, lambda: Almacen().borrar(tipo, actual.id)),
-        )
-
-
-def _campos_de_tarea(p: str, actual: Plantilla | None) -> None:
-    st.text_input("Nombre", actual.nombre if actual else "", key=f"{p}_nombre")
-    a, b, c = st.columns(3)
-    a.number_input(
-        "Duración (horas)",
-        0.5,
-        24.0,
-        actual.duracion * HORAS_POR_FRANJA if actual else 1.0,
-        0.5,
-        key=f"{p}_horas",
-        help="Con el tope, una tarea de más de 3 h no se puede programar.",
-    )
-    b.slider("Prioridad", 1, 5, actual.prioridad if actual else 3, key=f"{p}_prioridad")
-    c.selectbox(
-        "Energía que requiere",
-        NIVELES,
-        NIVELES.index(actual.energia) if actual else 1,
-        key=f"{p}_energia",
-    )
-    st.text_input("Categoría", actual.categoria if actual else "general", key=f"{p}_categoria")
-
-
-def _leer_tarea(p: str, actual: Plantilla | None) -> dict[str, Any]:
-    return {
-        "id": actual.id if actual else None,
-        "nombre": estado[f"{p}_nombre"],
-        "duracion": round(estado[f"{p}_horas"] / HORAS_POR_FRANJA),
-        "prioridad": estado[f"{p}_prioridad"],
-        "energia": estado[f"{p}_energia"],
-        "categoria": estado[f"{p}_categoria"].strip() or "general",
-    }
-
-
-# --- Plantillas --------------------------------------------------------------
-
-
-def _al_guardar_plantilla(p: str, actual: Plantilla | None) -> None:
-    _intentar("plantillas", lambda: Almacen().guardar(Plantilla(**_leer_tarea(p, actual))))
-
-
-def _al_usar_plantilla(plantilla: Plantilla) -> None:
-    def accion() -> None:
-        nuevos = vista.agregar_tarea(
-            estado.datos,
-            plantilla.nombre,
-            plantilla.duracion * HORAS_POR_FRANJA,
-            prioridad=plantilla.prioridad,
-            energia=plantilla.energia,
-            categoria=plantilla.categoria,
-        )
-        cambiar_dia(nuevos)
-        estado.version += 1
-
-    _intentar("plantillas", accion)
-
-
-def seccion_plantillas() -> None:
-    st.write("Tareas que repites sin un día fijo. Se agregan con un clic al día abierto.")
-    elementos, actual = _elegir(Plantilla, "plantillas", "una plantilla")
-    p = _prefijo("plantillas", actual)
-    with st.form(f"form_{p}"):
-        _campos_de_tarea(p, actual)
-        st.form_submit_button("Guardar plantilla", on_click=_al_guardar_plantilla, args=(p, actual))
-    _mostrar_error("plantillas")
-    if actual:
-        a, b = st.columns(2)
-        a.button(
-            "Agregar al día abierto",
-            key="usar_plantilla",
-            on_click=_al_usar_plantilla,
-            args=(actual,),
-        )
-        with b:
-            _boton_borrar(Plantilla, "plantillas", actual)
-    if elementos:
-        st.dataframe(vista.tabla_de_plantillas(elementos), hide_index=True)
-    else:
-        st.info("Todavía no hay plantillas.")
-
-
-# --- Recurrentes -------------------------------------------------------------
-
-
-def _al_guardar_recurrente(p: str, actual: Recurrente | None) -> None:
-    def accion() -> None:
-        ventana = estado[f"{p}_con_ventana"]
-        plazo = estado[f"{p}_con_plazo"]
-        Almacen().guardar(
-            Recurrente(
-                **_leer_tarea(p, actual),
-                dias_semana=estado[f"{p}_dias"],
-                desde=estado[f"{p}_desde"] if ventana else None,
-                hasta=estado[f"{p}_hasta"] if ventana else None,
-                hora_plazo=estado[f"{p}_hora_plazo"] if plazo else None,
-                plazo_duro=estado[f"{p}_duro"],
-                obligatoria=estado[f"{p}_obligatoria"],
-                activa=estado[f"{p}_activa"],
-            )
-        )
-
-    _intentar("recurrentes", accion)
-
-
-def seccion_recurrentes() -> None:
-    st.write("Tareas que aparecen solas en «Mi día», los días de la semana que elijas.")
-    elementos, actual = _elegir(Recurrente, "recurrentes", "una recurrente")
-    p = _prefijo("recurrentes", actual)
-    with st.form(f"form_{p}"):
-        _campos_de_tarea(p, actual)
-        st.multiselect(
-            "Días de la semana",
-            range(7),
-            sorted(actual.dias_semana) if actual else [],
-            format_func=lambda d: vista.DIAS_SEMANA[d],
-            key=f"{p}_dias",
-            placeholder="Elige uno o más días",
-        )
-        a, b, c = st.columns(3)
-        a.checkbox(
-            "Solo en un horario", bool(actual and actual.desde), key=f"{p}_con_ventana"
-        )
-        b.time_input(
-            "Desde", (actual and actual.desde) or time(8), step=MEDIA_HORA, key=f"{p}_desde"
-        )
-        c.time_input(
-            "Hasta", (actual and actual.hasta) or time(22), step=MEDIA_HORA, key=f"{p}_hasta"
-        )
-        a, b, c = st.columns(3)
-        a.checkbox("Tiene plazo", bool(actual and actual.hora_plazo), key=f"{p}_con_plazo")
-        b.time_input(
-            "Vence ese día a las",
-            (actual and actual.hora_plazo) or time(22),
-            step=MEDIA_HORA,
-            key=f"{p}_hora_plazo",
-        )
-        c.checkbox(
-            "El plazo es obligatorio (duro)", bool(actual and actual.plazo_duro), key=f"{p}_duro"
-        )
-        a, b = st.columns(2)
-        a.checkbox(
-            "La tarea es obligatoria", bool(actual and actual.obligatoria), key=f"{p}_obligatoria"
-        )
-        b.checkbox(
-            "Activa",
-            actual.activa if actual else True,
-            key=f"{p}_activa",
-            help="Desactívala para que deje de aparecer sin borrarla.",
-        )
-        st.form_submit_button(
-            "Guardar recurrente", on_click=_al_guardar_recurrente, args=(p, actual)
-        )
-    _mostrar_error("recurrentes")
-    if actual:
-        _boton_borrar(Recurrente, "recurrentes", actual)
-    if elementos:
-        st.dataframe(vista.tabla_de_recurrentes(elementos), hide_index=True)
-    else:
-        st.info("Todavía no hay tareas recurrentes.")
 
 
 # --- Filas con menú y diálogos -----------------------------------------------
@@ -438,6 +250,217 @@ def seccion_eventos_fijos() -> None:
     _mostrar_dialogo_de_eventos({e.id: e for e in eventos})
 
 
+# --- Tareas frecuentes -------------------------------------------------------
+
+HORARIOS = {
+    "flexible": "Flexible: el planificador elige la hora",
+    "fijo": "Fijo: siempre a la misma hora",
+    "opcional": "Opcional: la agregas tú cuando quieras",
+}
+REPETIR = ["Nunca", "Días de la semana"]
+
+
+def _formulario_de_tarea(actual: TareaFrecuente | None, n: int) -> None:
+    p = f"frecuente_{n}"
+    nombre = st.text_input("Nombre", actual.nombre if actual else "", key=f"{p}_nombre")
+    a, b, c = st.columns(3)
+    horas = a.number_input(
+        "Duración (horas)",
+        0.5,
+        24.0,
+        actual.duracion * HORAS_POR_FRANJA if actual else 1.0,
+        0.5,
+        key=f"{p}_horas",
+        help="Con el tope, una tarea de más de 3 h no se puede programar.",
+    )
+    prioridad = b.slider("Prioridad", 1, 5, actual.prioridad if actual else 3, key=f"{p}_prioridad")
+    energia = c.selectbox(
+        "Energía que requiere",
+        NIVELES,
+        NIVELES.index(actual.energia) if actual else 1,
+        key=f"{p}_energia",
+    )
+    categoria = st.text_input(
+        "Categoría", actual.categoria if actual else "general", key=f"{p}_categoria"
+    )
+
+    repetir = st.radio(
+        "Repetir",
+        REPETIR,
+        1 if actual and actual.dias_semana else 0,
+        horizontal=True,
+        key=f"{p}_repetir",
+    )
+    dias: list[int] = []
+    if repetir == REPETIR[1]:
+        dias = st.multiselect(
+            "Días de la semana",
+            range(7),
+            sorted(actual.dias_semana) if actual else [],
+            format_func=lambda d: vista.DIAS_SEMANA[d],
+            key=f"{p}_dias",
+            placeholder="Elige uno o más días",
+        )
+
+    opciones = list(HORARIOS)
+    horario = st.selectbox(
+        "Horario",
+        opciones,
+        opciones.index(actual.horario) if actual else 0,
+        format_func=HORARIOS.get,
+        key=f"{p}_horario",
+    )
+    hora = desde = hasta = hora_plazo = None
+    plazo_duro = obligatoria = False
+    if horario == "fijo":
+        hora = st.time_input(
+            "A las", (actual and actual.hora) or time(18), step=MEDIA_HORA, key=f"{p}_hora"
+        )
+    else:
+        if st.checkbox("Solo en un horario", bool(actual and actual.desde), key=f"{p}_con_ventana"):
+            a, b = st.columns(2)
+            desde = a.time_input(
+                "Desde", (actual and actual.desde) or time(8), step=MEDIA_HORA, key=f"{p}_desde"
+            )
+            hasta = b.time_input(
+                "Hasta", (actual and actual.hasta) or time(22), step=MEDIA_HORA, key=f"{p}_hasta"
+            )
+        if st.checkbox("Tiene plazo", bool(actual and actual.hora_plazo), key=f"{p}_con_plazo"):
+            hora_plazo = st.time_input(
+                "Vence ese día a las",
+                (actual and actual.hora_plazo) or time(22),
+                step=MEDIA_HORA,
+                key=f"{p}_hora_plazo",
+            )
+            plazo_duro = st.checkbox(
+                "El plazo es obligatorio (duro)", bool(actual and actual.plazo_duro), key=f"{p}_duro"
+            )
+        if horario == "flexible":
+            obligatoria = st.checkbox(
+                "La tarea es obligatoria",
+                bool(actual and actual.obligatoria),
+                key=f"{p}_obligatoria",
+            )
+    activa = True
+    if actual:
+        activa = st.checkbox(
+            "Activa",
+            actual.activa,
+            key=f"{p}_activa",
+            help="Desactívala para que deje de aparecer sin eliminarla.",
+        )
+
+    def guardar_tarea() -> None:
+        if not nombre.strip():
+            raise ValueError("ponle un nombre a la tarea")
+        if repetir == REPETIR[1] and not dias:
+            raise ValueError("elige al menos un día de la semana")
+        Almacen().guardar(
+            TareaFrecuente(
+                id=actual.id if actual else None,
+                nombre=nombre,
+                duracion=round(horas / HORAS_POR_FRANJA),
+                prioridad=prioridad,
+                energia=energia,
+                categoria=categoria.strip() or "general",
+                dias_semana=dias,
+                horario=horario,
+                hora=hora,
+                desde=desde,
+                hasta=hasta,
+                hora_plazo=hora_plazo,
+                plazo_duro=plazo_duro,
+                obligatoria=obligatoria,
+                activa=activa,
+            )
+        )
+
+    guardar, cancelar, _ = st.columns([1, 1, 2])
+    if cancelar.button("Cancelar", key=f"{p}_cancelar"):
+        cerrar_dialogo()
+        st.rerun()
+    if guardar.button("Guardar", type="primary", key=f"{p}_guardar"):
+        _aplicar_y_cerrar(guardar_tarea)
+
+
+def _eliminar_tarea(tarea: TareaFrecuente) -> None:
+    st.write(vista.efecto_de_eliminar_tarea(tarea))
+    eliminar, cancelar, _ = st.columns([1, 1, 2])
+    if cancelar.button("Cancelar", key="eliminar_tarea_cancelar"):
+        cerrar_dialogo()
+        st.rerun()
+    if eliminar.button("Eliminar", type="primary", key="eliminar_tarea_confirmar"):
+        _aplicar_y_cerrar(lambda: Almacen().borrar(TareaFrecuente, tarea.id))
+
+
+def _mostrar_dialogo_de_tareas(por_id: dict[int | None, TareaFrecuente]) -> None:
+    seccion, accion, id_, n = estado.get("dialogo") or (None, None, None, 0)
+    if seccion != "tareas":
+        return
+    if accion == "Nuevo":
+        _dialogo("Nueva tarea", lambda: _formulario_de_tarea(None, n))
+        return
+    tarea = por_id.get(id_)
+    if tarea is None:  # se eliminó mientras tanto
+        cerrar_dialogo()
+    elif accion == "Editar":
+        _dialogo("Editar tarea", lambda: _formulario_de_tarea(tarea, n))
+    elif accion == "Eliminar":
+        _dialogo("Eliminar tarea", lambda: _eliminar_tarea(tarea))
+
+
+def _al_agregar_al_dia(tarea: TareaFrecuente) -> None:
+    def accion() -> None:
+        plazo = ventana = None
+        if tarea.hora_plazo:
+            fecha = date.fromisoformat(estado.datos["fecha"])
+            plazo = datetime.combine(fecha, tarea.hora_plazo)
+        if tarea.hora:
+            fin = datetime.combine(date.min, tarea.hora) + tarea.duracion * MEDIA_HORA
+            ventana = (tarea.hora, fin.time())
+        elif tarea.desde and tarea.hasta:
+            ventana = (tarea.desde, tarea.hasta)
+        nuevos = vista.agregar_tarea(
+            estado.datos,
+            tarea.nombre,
+            tarea.duracion * HORAS_POR_FRANJA,
+            prioridad=tarea.prioridad,
+            energia=tarea.energia,
+            categoria=tarea.categoria,
+            plazo=plazo,
+            plazo_duro=tarea.plazo_duro,
+            obligatoria=tarea.obligatoria or tarea.horario == "fijo",
+            ventana=ventana,
+        )
+        cambiar_dia(nuevos)
+        estado.version += 1
+
+    _intentar("tareas", accion)
+
+
+def seccion_tareas_frecuentes() -> None:
+    tareas = Almacen().listar(TareaFrecuente)
+    st.write("Tareas que haces a menudo. Las que se repiten aparecen solas en «Mi día».")
+    st.button("Nueva tarea", key="nueva_tarea", on_click=abrir_dialogo, args=("tareas", "Nuevo"))
+    _mostrar_error("tareas")
+    if not tareas:
+        st.info("Todavía no hay tareas frecuentes.")
+    for tarea in tareas:
+        with st.container(border=True):
+            nombre, resumen, agregar, menu = st.columns([3, 6, 2, 1], vertical_alignment="center")
+            nombre.markdown(f"**{tarea.nombre}**")
+            resumen.write(vista.resumen_de_tarea(tarea))
+            if tarea.activa and (not tarea.dias_semana or tarea.horario == "opcional"):
+                agregar.button(
+                    "Agregar al día",
+                    key=f"agregar_frecuente_{tarea.id}",
+                    on_click=_al_agregar_al_dia,
+                    args=(tarea,),
+                )
+            menu_de_fila(menu, "tareas", tarea.id)
+    _mostrar_dialogo_de_tareas({t.id: t for t in tareas})
+
+
 # --- Historial ---------------------------------------------------------------
 
 
@@ -469,8 +492,7 @@ def seccion_historial() -> None:
 
 
 SECCIONES: dict[str, Callable[[], None]] = {
-    "Plantillas": seccion_plantillas,
-    "Recurrentes": seccion_recurrentes,
+    "Tareas frecuentes": seccion_tareas_frecuentes,
     "Eventos fijos": seccion_eventos_fijos,
     "Historial": seccion_historial,
 }

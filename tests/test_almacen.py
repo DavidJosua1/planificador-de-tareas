@@ -9,10 +9,18 @@ import pytest
 from pydantic import ValidationError
 
 from planificador import almacen as modulo
-from planificador.almacen import Almacen, EventoSemanal, Hecha, Plantilla, Recurrente
+from planificador.almacen import Almacen, EventoSemanal, Hecha, TareaFrecuente
 from planificador.aprendizaje import factores_por_categoria
 
 LUNES = date(2026, 12, 14)
+
+
+def Plantilla(**campos) -> TareaFrecuente:
+    """Una tarea frecuente que no se repite."""
+    return TareaFrecuente(**{"horario": "opcional", **campos})
+
+
+Recurrente = TareaFrecuente
 
 
 @pytest.fixture
@@ -86,7 +94,7 @@ def test_el_argumento_gana_a_la_variable(
 
 def test_abrir_dos_veces_no_borra_nada(ruta: Path) -> None:
     Almacen(ruta).guardar(Plantilla(nombre="Leer", duracion=2))
-    assert [p.nombre for p in Almacen(ruta).listar(Plantilla)] == ["Leer"]
+    assert [p.nombre for p in Almacen(ruta).listar(TareaFrecuente)] == ["Leer"]
 
 
 def test_rechaza_una_base_de_una_version_mas_nueva(ruta: Path) -> None:
@@ -122,21 +130,19 @@ def base_v1(ruta: Path) -> None:
 def test_la_migracion_conserva_todo(ruta: Path) -> None:
     base_v1(ruta)
     base = Almacen(ruta)
-    assert [
-        p.model_dump(exclude={"id"}) for p in base.listar(Plantilla)
-    ] == [
-        {"nombre": "Leer paper", "duracion": 3, "prioridad": 4, "energia": "baja",
-         "categoria": "lectura"}
-    ]
-    assert base.listar(Recurrente) == [
-        Recurrente(
+    assert base.listar(TareaFrecuente) == [
+        TareaFrecuente(
             id=1, nombre="Repaso", duracion=2, prioridad=3, energia="alta", categoria="estudio",
             dias_semana={1, 3}, desde=time(16), hasta=time(21), hora_plazo=time(22),
             plazo_duro=True, obligatoria=True,
         ),
-        Recurrente(
+        TareaFrecuente(
             id=5, nombre="Gimnasio", duracion=3, prioridad=2, categoria="salud",
             dias_semana={0}, activa=False,
+        ),
+        TareaFrecuente(
+            id=6, nombre="Leer paper", duracion=3, prioridad=4, energia="baja",
+            categoria="lectura", horario="opcional",
         ),
     ]
     assert base.listar(EventoSemanal) == [clase(id=2, dias_semana={1})]
@@ -159,7 +165,7 @@ def test_una_base_nueva_no_deja_copia(ruta: Path) -> None:
 def test_migrar_dos_veces_no_duplica(ruta: Path) -> None:
     base_v1(ruta)
     Almacen(ruta)
-    assert len(Almacen(ruta).listar(Plantilla)) == 1
+    assert len(Almacen(ruta).listar(TareaFrecuente)) == 3
 
 
 def test_una_migracion_que_falla_no_deja_nada_a_medias(
@@ -182,14 +188,6 @@ def test_un_id_de_recurrente_borrado_antes_de_migrar_no_se_reutiliza(ruta: Path)
         conexion.execute("DELETE FROM recurrentes WHERE id = 5")
     nueva = Almacen(ruta).guardar(Recurrente(nombre="Nueva", duracion=1, dias_semana={0}))
     assert nueva.id > 5
-
-
-def test_una_plantilla_y_una_recurrente_no_se_pisan(base: Almacen) -> None:
-    plantilla = base.guardar(Plantilla(nombre="Leer", duracion=2))
-    assert not base.borrar(Recurrente, plantilla.id)
-    with pytest.raises(ValueError, match="no existe el id"):
-        base.guardar(Recurrente(id=plantilla.id, nombre="x", duracion=1, dias_semana={0}))
-    assert base.listar(Plantilla) == [plantilla]
 
 
 # --- CRUD --------------------------------------------------------------------
@@ -225,7 +223,7 @@ def test_lo_guardado_se_lee_igual_tras_reabrir(ruta: Path, elemento) -> None:
 def test_guardar_con_id_reemplaza(base: Almacen) -> None:
     guardada = base.guardar(Plantilla(nombre="Leer", duracion=2))
     base.guardar(guardada.model_copy(update={"duracion": 4}))
-    assert base.listar(Plantilla) == [guardada.model_copy(update={"duracion": 4})]
+    assert base.listar(TareaFrecuente) == [guardada.model_copy(update={"duracion": 4})]
 
 
 def test_guardar_con_un_id_inexistente_falla(base: Almacen) -> None:
@@ -241,21 +239,21 @@ def test_guardar_valida_tambien_las_copias(base: Almacen) -> None:
 
 def test_borrar(base: Almacen) -> None:
     guardada = base.guardar(Plantilla(nombre="Leer", duracion=2))
-    assert base.borrar(Plantilla, guardada.id)
-    assert base.listar(Plantilla) == []
-    assert not base.borrar(Plantilla, guardada.id)
+    assert base.borrar(TareaFrecuente, guardada.id)
+    assert base.listar(TareaFrecuente) == []
+    assert not base.borrar(TareaFrecuente, guardada.id)
 
 
 def test_un_id_borrado_no_se_reutiliza(base: Almacen) -> None:
     primera = base.guardar(Plantilla(nombre="Leer", duracion=2))
-    base.borrar(Plantilla, primera.id)
+    base.borrar(TareaFrecuente, primera.id)
     assert base.guardar(Plantilla(nombre="Correr", duracion=1)).id != primera.id
 
 
 def test_un_nombre_con_comillas_se_guarda_tal_cual(base: Almacen) -> None:
     nombre = "Leer 'Rayuela'; DROP TABLE plantillas; --"
     base.guardar(Plantilla(nombre=nombre, duracion=2))
-    assert [p.nombre for p in base.listar(Plantilla)] == [nombre]
+    assert [p.nombre for p in base.listar(TareaFrecuente)] == [nombre]
 
 
 # --- Validación --------------------------------------------------------------
@@ -268,8 +266,12 @@ def test_un_nombre_con_comillas_se_guarda_tal_cual(base: Almacen) -> None:
         {"duracion": 0},
         {"prioridad": 6},
         {"energia": "enorme"},
-        {"dias_semana": set()},
         {"dias_semana": {7}},
+        {"horario": "fijo"},
+        {"horario": "fijo", "hora": time(5)},
+        {"horario": "fijo", "hora": time(21, 30), "duracion": 2},
+        {"horario": "fijo", "hora": time(18), "hora_plazo": time(20)},
+        {"horario": "flexible", "hora": time(18)},
         {"desde": time(9)},
         {"desde": time(11), "hasta": time(9)},
         {"plazo_duro": True},
@@ -476,3 +478,10 @@ def test_la_migracion_al_esquema_3_convierte_el_descanso_en_tipo(
 def test_choques_con_vigencia_abierta(campos: dict, choca: bool) -> None:
     assert clase().choca_con(clase(**campos)) is choca
     assert clase(**campos).choca_con(clase()) is choca
+
+
+def test_una_tarea_de_horario_fijo_se_lee_igual(ruta: Path) -> None:
+    guardada = Almacen(ruta).guardar(
+        TareaFrecuente(nombre="Gimnasio", duracion=2, dias_semana={0, 2}, horario="fijo", hora=time(18))
+    )
+    assert Almacen(ruta).listar(TareaFrecuente) == [guardada]

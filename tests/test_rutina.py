@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from planificador.almacen import Almacen, EventoSemanal, Hecha, Plantilla, Recurrente
+from planificador.almacen import Almacen, EventoSemanal, Hecha, TareaFrecuente
 from planificador.ejecucion import resolver_dia
 from planificador.modelos import Dia
 from planificador.riesgo import simular_riesgo
@@ -20,9 +20,9 @@ def base(tmp_path: Path) -> Almacen:
     return Almacen(tmp_path / "prueba.db")
 
 
-def recurrente(base: Almacen, nombre: str = "Repaso", **campos) -> Recurrente:
+def recurrente(base: Almacen, nombre: str = "Repaso", **campos) -> TareaFrecuente:
     valores = {"duracion": 2, "dias_semana": {0}}
-    return base.guardar(Recurrente(nombre=nombre, **{**valores, **campos}))
+    return base.guardar(TareaFrecuente(nombre=nombre, **{**valores, **campos}))
 
 
 def clase(base: Almacen, nombre: str = "Cálculo", **campos) -> EventoSemanal:
@@ -72,7 +72,7 @@ def test_una_recurrente_inactiva_no_aparece(base: Almacen) -> None:
 
 
 def test_una_plantilla_no_aparece_sola(base: Almacen) -> None:
-    base.guardar(Plantilla(nombre="Leer", duracion=2))
+    base.guardar(TareaFrecuente(nombre="Leer", duracion=2, horario="opcional"))
     assert armar_dia(LUNES, base)["tareas"] == []
 
 
@@ -278,3 +278,62 @@ def test_un_evento_de_varios_dias_aparece_en_cada_uno(base: Almacen) -> None:
     clase(base, "Almuerzo", dias_semana={0, 2, 4}, tipo="pausa")
     presentes = [bool(armar_dia(LUNES + timedelta(days=d), base)["tareas"]) for d in range(7)]
     assert presentes == [True, False, True, False, True, False, False]
+
+
+# --- Tareas de horario fijo y opcionales -------------------------------------
+
+
+def fija(base: Almacen, nombre: str = "Gimnasio", hora: time = time(18), **campos) -> TareaFrecuente:
+    return recurrente(base, nombre, horario="fijo", hora=hora, **campos)
+
+
+@pytest.mark.parametrize("solver", ["cpsat", "edf"])
+def test_una_tarea_fija_entra_a_su_hora(base: Almacen, solver: str) -> None:
+    fija(base)
+    recurrente(base, "Repaso")
+    dia = Dia.model_validate(armar_dia(LUNES, base))
+    assert inicios_de(resolver_dia(dia, solver).plan)["recurrente-1"] == 24
+
+
+def test_una_tarea_fija_no_muestra_plazo_ni_riesgo(base: Almacen) -> None:
+    fija(base)
+    dia = Dia.model_validate(armar_dia(LUNES, base))
+    visible, plan = separar_pausas(dia, resolver_dia(dia).plan)
+    assert [(t.nombre, t.plazo) for t in visible.tareas] == [("Gimnasio", None)]
+    assert simular_riesgo(plan, visible.tareas, visible.eventos, visible.configuracion) == {}
+
+
+def test_una_tarea_fija_que_choca_con_un_evento_se_avisa(base: Almacen) -> None:
+    clase(base, "Cita", inicio=time(18), fin=time(19))
+    fija(base)
+    datos, avisos = armar_con_avisos(LUNES, base)
+    assert datos["tareas"] == []
+    assert avisos == ["«Gimnasio» no entra este día: a las 18:00 ya tienes otra cosa."]
+
+
+def test_de_dos_fijas_a_la_misma_hora_entra_la_primera(base: Almacen) -> None:
+    fija(base)
+    fija(base, "Natación")
+    datos, avisos = armar_con_avisos(LUNES, base)
+    assert [t["nombre"] for t in datos["tareas"]] == ["Gimnasio"]
+    assert len(avisos) == 1
+
+
+def test_una_tarea_fija_que_romperia_el_tope_se_avisa(base: Almacen) -> None:
+    clase(base, "Trabajo", inicio=time(15), fin=time(18))
+    fija(base)
+    datos, avisos = armar_con_avisos(LUNES, base)
+    assert datos["tareas"] == []
+    assert "más de 3 h de trabajo seguido" in avisos[0]
+    assert resolver_dia(Dia.model_validate(datos)).plan.estado == "OPTIMAL"
+
+
+def test_una_fija_de_categoria_pausa_no_cuenta_para_el_tope(base: Almacen) -> None:
+    clase(base, "Trabajo", inicio=time(15), fin=time(18))
+    fija(base, "Cena", categoria="comida")
+    assert armar_con_avisos(LUNES, base)[1] == []
+
+
+def test_una_opcional_no_entra_sola_aunque_tenga_dias(base: Almacen) -> None:
+    recurrente(base, "Leer", horario="opcional")
+    assert armar_dia(LUNES, base)["tareas"] == []
