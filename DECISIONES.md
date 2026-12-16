@@ -38,3 +38,15 @@ Cada entrada dice el contexto, las alternativas, qué se eligió y por qué. Lo 
 - **Alternativas:** pedir "Volver a planificar" tras cada tarea hecha; comparar el día sin contar lo hecho.
 - **Elegí:** comparar sin contar lo hecho. Al mover otra tarea, lo hecho conserva su hora. Se guarda la hora planificada (esquema 5), que la fase 9 usa para los hábitos.
 - **Por qué:** marcar algo como hecho no es cambiar el día.
+
+### D6. El .ics se construyó antes de comprobar los recordatorios en Google
+- **Contexto:** CLAUDE.md decía comprobar con una importación real, antes de hacer la interfaz, si Google respeta los `VALARM`. Esa prueba necesita tu cuenta, y el encargo pide no iniciar sesión y dejarte las instrucciones.
+- **Alternativas:** detener la etapa C; construirla y dejar la prueba lista.
+- **Elegí:** construirla. **Sigue sin comprobarse que Google respete los recordatorios.**
+- **Cómo comprobarlo (unos minutos):**
+  1. En Google Calendar, crea un calendario nuevo de prueba: Configuración > Añadir calendario > Crear calendario, llámalo "Prueba planificador".
+  2. Configuración > Importar y exportar > Importar. Elige `docs/prueba-recordatorios.ics` y, como calendario de destino, "Prueba planificador". **No lo importes en tu calendario principal.**
+  3. Ve al lunes 21 de diciembre de 2026. Debe haber dos eventos: "Prueba 1" de 10:00 a 11:00 y "Prueba 2" de 16:00 a 17:00 (hora de este equipo al generarlo).
+  4. Abre cada uno y mira sus notificaciones: la primera debería decir 10 minutos antes y la segunda 1 hora antes. Si ves otra cosa (ninguna, o la predeterminada del calendario), Google no respeta el `VALARM`.
+  5. Para limpiar, elimina el calendario "Prueba planificador".
+- Si no los respeta, el selector "Recordatorio" del diálogo de exportación sobra y conviene cambiarlo por un aviso de que se configuran en Google.

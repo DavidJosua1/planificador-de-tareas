@@ -45,6 +45,11 @@ def franja_a_fecha_hora(
     return datetime.combine(fecha_base, inicio_dia) + franja * _PASO
 
 
+def franja_a_momento(fecha: date, franja: int, inicio_dia: time = time(6)) -> datetime:
+    """La fecha y hora en que empieza esa franja del día `fecha`."""
+    return datetime.combine(fecha, inicio_dia) + timedelta(minutes=franja * MINUTOS_POR_FRANJA)
+
+
 def franja_actual(
     momento: datetime,
     fecha: date,

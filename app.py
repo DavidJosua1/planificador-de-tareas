@@ -13,6 +13,7 @@ import pandas as pd
 import streamlit as st
 
 import interfaz_datos
+import interfaz_calendario
 import interfaz_dia
 import interfaz_hechas
 import interfaz_plan
@@ -68,6 +69,11 @@ def abrir_en_plan(fecha: date) -> None:
     estado.origen = MI_DIA
     cargar(MI_DIA, fecha)
     estado.vista_plan = "Día"
+
+
+def acciones_de_la_semana(dias: list) -> None:
+    interfaz_hechas.boton_de_semana(dias)
+    interfaz_calendario.botones(dias)
 
 
 def al_cambiar_de_dia() -> None:
@@ -421,12 +427,13 @@ def principal() -> None:
             "Vista", ["Día", "Semana"], key="vista_plan", label_visibility="collapsed"
         )
         if vista_plan == "Semana":
-            interfaz_semana.mostrar(abrir_en_plan, interfaz_hechas.boton_de_semana)
+            interfaz_semana.mostrar(abrir_en_plan, acciones_de_la_semana)
         else:
             seccion_plan(umbral)
     with pestana_algoritmos:
         seccion_algoritmos(dia)
     interfaz_hechas.mostrar_dialogo()
+    interfaz_calendario.mostrar_dialogo()
     for pestana, nombre in zip(pestanas_de_datos, interfaz_datos.SECCIONES):
         with pestana:
             interfaz_datos.mostrar(nombre)
