@@ -91,6 +91,7 @@ planificador/
 │   │   └── mochila.py          # selección de tareas con programación dinámica
 │   ├── riesgo.py               # simulación de Monte Carlo
 │   ├── aprendizaje.py          # corrección de duraciones por categoría
+│   ├── almacen.py              # persistencia en SQLite: plantillas, recurrentes, clases, hechas
 │   ├── replanificacion.py      # replanificación estable con AddHint
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija

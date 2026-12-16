@@ -1,0 +1,324 @@
+"""Persistencia local en SQLite: plantillas, recurrentes, clases y tareas hechas.
+
+Aquí solo se guarda y se lee. Armar un día con estos datos le toca a otro módulo,
+y los solvers no saben que existe la base.
+
+Las horas se guardan como "HH:MM", las fechas en ISO y las duraciones en franjas.
+La ruta de la base es, en este orden: el argumento de `Almacen`, la variable de
+entorno `PLANIFICADOR_BD` o `datos/planificador.db` dentro del proyecto.
+"""
+
+import os
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import date, time, timedelta
+from pathlib import Path
+from typing import Annotated, Any, TypeVar
+
+from pydantic import Field, field_validator, model_validator
+
+from planificador.aprendizaje import RegistroDuracion
+from planificador.modelos import (
+    PRIORIDAD_MAXIMA,
+    Identificador,
+    ModeloBase,
+    NivelEnergia,
+)
+from planificador.tiempo import hora_a_franja
+
+VARIABLE_RUTA = "PLANIFICADOR_BD"
+RUTA_PREDETERMINADA = Path(__file__).resolve().parent.parent / "datos" / "planificador.db"
+VERSION_ESQUEMA = 1
+
+_ESQUEMA = f"""
+BEGIN;
+CREATE TABLE IF NOT EXISTS plantillas (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre    TEXT    NOT NULL,
+    duracion  INTEGER NOT NULL CHECK (duracion >= 1),
+    prioridad INTEGER NOT NULL CHECK (prioridad BETWEEN 1 AND {PRIORIDAD_MAXIMA}),
+    energia   TEXT    NOT NULL CHECK (energia IN ('baja', 'media', 'alta')),
+    categoria TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recurrentes (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre        TEXT    NOT NULL,
+    duracion      INTEGER NOT NULL CHECK (duracion >= 1),
+    prioridad     INTEGER NOT NULL CHECK (prioridad BETWEEN 1 AND {PRIORIDAD_MAXIMA}),
+    energia       TEXT    NOT NULL CHECK (energia IN ('baja', 'media', 'alta')),
+    categoria     TEXT    NOT NULL,
+    dias_semana   TEXT    NOT NULL,
+    desde         TEXT,
+    hasta         TEXT,
+    hora_plazo    TEXT,
+    plazo_duro    INTEGER NOT NULL,
+    obligatoria   INTEGER NOT NULL,
+    activa        INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS clases (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre         TEXT    NOT NULL,
+    dia_semana     INTEGER NOT NULL CHECK (dia_semana BETWEEN 0 AND 6),
+    inicio         TEXT    NOT NULL,
+    fin            TEXT    NOT NULL,
+    vigente_desde  TEXT    NOT NULL,
+    vigente_hasta  TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hechas (
+    fecha     TEXT    NOT NULL,
+    id_tarea  TEXT    NOT NULL,
+    nombre    TEXT    NOT NULL,
+    categoria TEXT    NOT NULL,
+    estimada  INTEGER NOT NULL CHECK (estimada >= 1),
+    real      REAL    NOT NULL CHECK (real > 0),
+    origen    TEXT    NOT NULL,
+    PRIMARY KEY (fecha, id_tarea)
+);
+PRAGMA user_version = {VERSION_ESQUEMA};
+COMMIT;
+"""
+
+Nombre = Annotated[str, Field(min_length=1)]
+DiaSemana = Annotated[int, Field(ge=0, le=6)]  # 0 es lunes, como `date.weekday()`
+
+
+class Plantilla(ModeloBase):
+    """Datos de una tarea que se reutiliza. `id` es None hasta que se guarda."""
+
+    id: int | None = None
+    nombre: Nombre
+    duracion: Annotated[int, Field(ge=1)]  # en franjas
+    prioridad: Annotated[int, Field(ge=1, le=PRIORIDAD_MAXIMA)] = 3
+    energia: NivelEnergia = "media"
+    categoria: Nombre = "general"
+
+    @field_validator("nombre", "categoria", mode="before")
+    @classmethod
+    def _sin_espacios(cls, valor: Any) -> Any:
+        return valor.strip() if isinstance(valor, str) else valor
+
+
+class Recurrente(Plantilla):
+    """Tarea que toca ciertos días de la semana."""
+
+    dias_semana: Annotated[frozenset[DiaSemana], Field(min_length=1)]
+    desde: time | None = None  # ventana opcional: `desde` y `hasta` van juntos
+    hasta: time | None = None
+    hora_plazo: time | None = None  # vence ese mismo día a esta hora
+    plazo_duro: bool = False
+    obligatoria: bool = False
+    activa: bool = True
+
+    @model_validator(mode="after")
+    def _revisar_horario(self) -> "Recurrente":
+        if (self.desde is None) != (self.hasta is None):
+            raise ValueError("la ventana necesita hora de inicio y hora de fin")
+        if self.desde is not None and self.hasta is not None and self.hasta <= self.desde:
+            raise ValueError("la ventana debe terminar después de empezar")
+        if self.plazo_duro and self.hora_plazo is None:
+            raise ValueError("un plazo duro necesita una hora de plazo")
+        return self
+
+
+class Clase(ModeloBase):
+    """Clase semanal, vigente entre dos fechas (ambas incluidas)."""
+
+    id: int | None = None
+    nombre: Nombre
+    dia_semana: DiaSemana
+    inicio: time
+    fin: time
+    vigente_desde: date
+    vigente_hasta: date
+
+    @field_validator("nombre", mode="before")
+    @classmethod
+    def _sin_espacios(cls, valor: Any) -> Any:
+        return valor.strip() if isinstance(valor, str) else valor
+
+    @model_validator(mode="after")
+    def _revisar(self) -> "Clase":
+        if self.fin <= self.inicio:
+            raise ValueError("la clase debe terminar después de empezar")
+        if hora_a_franja(self.inicio) < 0:
+            raise ValueError("la clase empieza antes del inicio del día")
+        if _primera_fecha(self.dia_semana, self.vigente_desde) > self.vigente_hasta:
+            raise ValueError("la vigencia no contiene ningún día de esa clase")
+        return self
+
+    def choca_con(self, otra: "Clase") -> bool:
+        """Si algún día ambas ocupan una misma franja, con el redondeo de `Dia`."""
+        if self.dia_semana != otra.dia_semana:
+            return False
+        desde = max(self.vigente_desde, otra.vigente_desde)
+        hasta = min(self.vigente_hasta, otra.vigente_hasta)
+        if _primera_fecha(self.dia_semana, desde) > hasta:
+            return False
+        return hora_a_franja(self.inicio) < hora_a_franja(
+            otra.fin, redondeo="arriba"
+        ) and hora_a_franja(otra.inicio) < hora_a_franja(self.fin, redondeo="arriba")
+
+
+class Hecha(ModeloBase):
+    """Tarea terminada un día. `estimada` es la original, sin corregir."""
+
+    fecha: date
+    id_tarea: Identificador
+    nombre: str
+    categoria: str
+    estimada: Annotated[int, Field(ge=1)]
+    real: Annotated[float, Field(gt=0, allow_inf_nan=False)]  # en franjas, admite fracciones
+    origen: str = "manual"
+
+
+def _primera_fecha(dia_semana: int, desde: date) -> date:
+    """La primera fecha, de `desde` en adelante, que cae en ese día de la semana."""
+    return desde + timedelta(days=(dia_semana - desde.weekday()) % 7)
+
+
+def ruta_configurada() -> Path:
+    """La ruta de `PLANIFICADOR_BD` o, si no está definida, la predeterminada."""
+    valor = os.environ.get(VARIABLE_RUTA, "").strip()
+    return Path(valor).expanduser() if valor else RUTA_PREDETERMINADA
+
+
+Guardable = TypeVar("Guardable", Plantilla, Recurrente, Clase)
+_TABLAS: dict[type, str] = {Plantilla: "plantillas", Recurrente: "recurrentes", Clase: "clases"}
+
+
+def _a_columna(valor: Any) -> Any:
+    if isinstance(valor, time):
+        return valor.strftime("%H:%M")
+    if isinstance(valor, date):
+        return valor.isoformat()
+    if isinstance(valor, frozenset):
+        return ",".join(str(d) for d in sorted(valor))
+    return valor
+
+
+def _desde_fila(tipo: type[Guardable], fila: sqlite3.Row) -> Guardable:
+    datos = dict(fila)
+    if tipo is Recurrente:
+        datos["dias_semana"] = datos["dias_semana"].split(",")
+    return tipo.model_validate(datos)
+
+
+class Almacen:
+    """Acceso a la base. Abre una conexión por operación, así que sirve entre hilos."""
+
+    def __init__(self, ruta: str | Path | None = None) -> None:
+        self.ruta = Path(ruta) if ruta is not None else ruta_configurada()
+        self.ruta.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.ruta)) as conexion:
+            version = conexion.execute("PRAGMA user_version").fetchone()[0]
+            if version > VERSION_ESQUEMA:
+                raise ValueError(
+                    f"la base '{self.ruta}' es de una versión más nueva del planificador "
+                    f"(esquema {version}; esta entiende hasta el {VERSION_ESQUEMA})"
+                )
+            conexion.executescript(_ESQUEMA)
+
+    @contextmanager
+    def _transaccion(self) -> Iterator[sqlite3.Connection]:
+        """Una conexión con la escritura tomada; confirma al salir o deshace si falla."""
+        with closing(sqlite3.connect(self.ruta, isolation_level=None)) as conexion:
+            conexion.row_factory = sqlite3.Row
+            conexion.execute("BEGIN IMMEDIATE")
+            try:
+                yield conexion
+            except BaseException:
+                conexion.rollback()
+                raise
+            conexion.commit()
+
+    def _leer(self, consulta: str, parametros: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
+        with closing(sqlite3.connect(self.ruta)) as conexion:
+            conexion.row_factory = sqlite3.Row
+            return conexion.execute(consulta, parametros).fetchall()
+
+    # --- Plantillas, recurrentes y clases ------------------------------------
+
+    def guardar(self, elemento: Guardable) -> Guardable:
+        """Crea el elemento (sin `id`) o lo reemplaza (con `id`). Devuelve lo guardado."""
+        tipo = type(elemento)
+        tabla = _TABLAS[tipo]
+        # Se valida otra vez: `model_copy(update=...)` no valida.
+        elemento = tipo.model_validate(elemento.model_dump())
+        datos = {c: _a_columna(v) for c, v in elemento if c != "id"}
+        with self._transaccion() as conexion:
+            if isinstance(elemento, Clase):
+                for fila in conexion.execute(
+                    "SELECT * FROM clases WHERE id IS NOT ?", (elemento.id,)
+                ):
+                    otra = _desde_fila(Clase, fila)
+                    if elemento.choca_con(otra):
+                        raise ValueError(
+                            f"la clase se solapa con '{otra.nombre}' "
+                            f"({otra.inicio:%H:%M}-{otra.fin:%H:%M})"
+                        )
+            if elemento.id is None:
+                cursor = conexion.execute(
+                    f"INSERT INTO {tabla} ({', '.join(datos)}) "
+                    f"VALUES ({', '.join('?' * len(datos))})",
+                    tuple(datos.values()),
+                )
+                return elemento.model_copy(update={"id": cursor.lastrowid})
+            cursor = conexion.execute(
+                f"UPDATE {tabla} SET {', '.join(f'{c} = ?' for c in datos)} WHERE id = ?",
+                (*datos.values(), elemento.id),
+            )
+            if cursor.rowcount == 0:
+                raise ValueError(f"no existe el id {elemento.id} en {tabla}")
+        return elemento
+
+    def listar(self, tipo: type[Guardable]) -> list[Guardable]:
+        """Todos los elementos de ese tipo, en el orden en que se crearon."""
+        filas = self._leer(f"SELECT * FROM {_TABLAS[tipo]} ORDER BY id")
+        return [_desde_fila(tipo, fila) for fila in filas]
+
+    def borrar(self, tipo: type[Guardable], id: int) -> bool:
+        """Borra el elemento. Devuelve False si no existía."""
+        with self._transaccion() as conexion:
+            cursor = conexion.execute(f"DELETE FROM {_TABLAS[tipo]} WHERE id = ?", (id,))
+            return cursor.rowcount > 0
+
+    # --- Tareas hechas -------------------------------------------------------
+
+    def marcar_hecha(self, hecha: Hecha) -> None:
+        """Registra la tarea. Si ya estaba marcada ese día, solo corrige la duración real.
+
+        La estimada del primer registro no se pisa: es la original.
+        """
+        with self._transaccion() as conexion:
+            conexion.execute(
+                "INSERT INTO hechas (fecha, id_tarea, nombre, categoria, estimada, real, origen) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (fecha, id_tarea) DO UPDATE SET real = excluded.real",
+                tuple(_a_columna(v) for _, v in hecha),
+            )
+
+    def deshacer_hecha(self, fecha: date, id_tarea: str) -> bool:
+        """Quita el registro. Devuelve False si no existía."""
+        with self._transaccion() as conexion:
+            cursor = conexion.execute(
+                "DELETE FROM hechas WHERE fecha = ? AND id_tarea = ?", (fecha.isoformat(), id_tarea)
+            )
+            return cursor.rowcount > 0
+
+    def hechas(self, fecha: date | None = None) -> list[Hecha]:
+        """Las tareas hechas, por fecha; con `fecha`, solo las de ese día."""
+        consulta = "SELECT * FROM hechas"
+        parametros: tuple[Any, ...] = ()
+        if fecha is not None:
+            consulta += " WHERE fecha = ?"
+            parametros = (fecha.isoformat(),)
+        filas = self._leer(consulta + " ORDER BY fecha, id_tarea", parametros)
+        return [Hecha.model_validate(dict(fila)) for fila in filas]
+
+    def historial(self) -> list[RegistroDuracion]:
+        """Las tareas hechas en el formato que recibe `aprendizaje.py`."""
+        return [
+            RegistroDuracion(categoria=h.categoria, estimada=h.estimada, real=h.real)
+            for h in self.hechas()
+        ]
