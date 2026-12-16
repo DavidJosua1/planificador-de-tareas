@@ -88,6 +88,7 @@ planificador/
 │   │   ├── las_vegas.py        # backtracking aleatorizado con reinicios
 │   │   ├── flujo_maximo.py     # Edmonds-Karp (BFS) para chequeo de factibilidad
 │   │   ├── bellman_ford.py     # ruta crítica con Bellman-Ford
+│   │   ├── first_fit.py        # First Fit Decreasing: baseline del reparto por días
 │   │   └── mochila.py          # selección de tareas con programación dinámica
 │   ├── riesgo.py               # simulación de Monte Carlo
 │   ├── aprendizaje.py          # corrección de duraciones por categoría
@@ -100,6 +101,9 @@ planificador/
 │   ├── duraciones.py           # resolver un día con las duraciones aprendidas
 │   ├── calendario_ics.py       # exportar un día o una semana a .ics, con VALARM
 │   ├── importar_ics.py         # leer un .ics o la dirección iCal de Google; proponer y aplicar
+│   ├── macro.py                # nivel macro: qué día va cada bloque, con CP-SAT
+│   ├── reparto_semanal.py      # une macro y planificador diario; proponer y aplicar la semana
+│   ├── riesgo_semana.py        # Monte Carlo de varios días
 │   ├── metricas.py             # métricas de calidad del plan
 │   └── generador_instancias.py # instancias aleatorias con semilla fija
 ├── tests/
@@ -109,6 +113,7 @@ planificador/
 │   ├── comparacion.py          # solvers, flujo máximo y mochila
 │   ├── crecimiento.py          # tiempo vs. número de tareas
 │   ├── ablacion.py             # energía × corrección × margen
+│   ├── reparto.py              # CP-SAT frente a First Fit Decreasing
 │   ├── diagnostico_correccion.py  # qué gana y pierde el plan al corregir duraciones
 │   ├── graficos.py
 │   └── resultados/             # CSV, gráficos, RESUMEN.md, entorno.json y tests.txt
@@ -121,6 +126,7 @@ planificador/
 ├── interfaz_semana.py          # vista «Semana» dentro de la pestaña Plan
 ├── interfaz_hechas.py          # botón y diálogo «Marcar como hecha»
 ├── interfaz_calendario.py      # diálogos de exportar e importar calendario
+├── interfaz_reparto.py         # tareas para repartir y «Planificar la semana»
 ├── interfaz_datos.py           # pestañas de tareas frecuentes, eventos fijos e historial
 ├── DECISIONES.md               # decisiones tomadas en el trabajo autónomo y lo pendiente
 └── docs/                       # capturas, .ics de prueba
@@ -389,20 +395,17 @@ La planificación diaria no cambia: los días de `datos/ejemplos/`, `python -m p
   - con `min_registros_factor` tareas hechas de una categoría, el siguiente plan y su riesgo usan el factor aprendido; con menos, no cambia nada;
   - con la base vacía, los días de ejemplo dan el mismo plan y el mismo riesgo que antes de la fase.
 
-### Fase 8 — Semana y mes (pendiente)
-- Planificación en dos niveles:
-  - **macro**: un modelo CP-SAT que asigna tareas (o bloques) a días, con capacidad diaria, plazos, prioridad, dependencias y reparto equilibrado de la carga;
-  - **detalle**: cada día asignado se resuelve con el planificador diario actual.
-- Una tarea partible se divide en bloques de máximo 3 h (`max_franjas_seguidas`), que conservan su orden. Esto incluye la que pasa de 3 h por la corrección de duraciones y reemplaza la solución temporal de la fase 7 (planificarla con la duración estimada).
-- La capacidad diaria es una relajación (no ve ventanas, contigüidad ni descansos). Si el detalle de un día omite algo que el macro le asignó, se reasigna a otro día o se informa con su motivo; nunca se pierde en silencio.
-- **Horizonte deslizante**: plan detallado para los próximos 7 días y, más allá, solo el día asignado.
-- Baseline del curso: **First Fit Decreasing** (bin packing) en `algoritmos_curso/first_fit.py`, implementado a mano y con su complejidad en el docstring. Se compara con el macro de CP-SAT en instancias con semilla fija.
-- **Aceptación**:
-  - ningún día supera su capacidad y ninguna tarea se asigna después de su plazo duro;
-  - una tarea partible de 8 h queda en bloques de 3 h o menos que suman 8 h;
-  - una dependencia nunca se asigna a un día anterior al de su predecesora;
-  - toda tarea del horizonte termina programada, asignada a un día o reportada con motivo;
-  - comparación CP-SAT frente a FFD (tareas colocadas, desequilibrio de carga y tiempo) en CSV.
+### Fase 8 — Semana y mes ✅ (completada)
+- **Tareas para repartir** (esquema 6): trabajo de varias horas, con prioridad y, opcionales, fecha límite y dependencias. Se gestionan y se planifican desde la vista semanal.
+- Dos niveles (`reparto_semanal.py`):
+  - **macro** (`macro.py`): CP-SAT asigna bloques de máximo 3 h a días, con capacidad diaria, plazos, prioridad, dependencias y reparto parejo de la carga. Una tarea entra entera o queda fuera con su motivo;
+  - **detalle**: cada uno de los primeros 7 días se resuelve con el planificador diario. Si un bloque no cabe de verdad, o deja fuera algo que antes cabía, el par tarea-día se prohíbe y se reparte otra vez.
+- Horizonte de 28 días que empieza mañana: 7 con hora y el resto solo con día asignado. Lo ya repartido no se mueve; un bloque pasado sin hacer vuelve a repartirse.
+- La propuesta se muestra antes y solo se guarda al aprobarla. Los días quedan como planes guardados de B1 (mover, 📌, quitar).
+- En el día, una tarea que la duración aprendida pasa de 3 h se parte en bloques (`duraciones.preparar(..., partir=True)`, ids `…~parteN`). La estimación con aviso queda solo para cuando tampoco se puede partir.
+- **Monte Carlo de varios días** (`riesgo_semana.py`): lo que no se termina en un día ocupa el comienzo del siguiente.
+- Baseline del curso: **First Fit Decreasing** en `algoritmos_curso/first_fit.py`; la comparación con CP-SAT es `python -m experimentos.reparto --rapido`.
+- **Límites conocidos**: la capacidad diaria es una relajación; la probabilidad solo se calcula cuando todos los bloques nuevos de la tarea caen en los 7 días con hora.
 
 ### Fase 9 — Propuesta automática de la semana (pendiente)
 - Detecta recurrencias por frecuencia en el historial (misma tarea, mismo día de la semana, en suficientes semanas) y aprende preferencias (duración, día, horario) de las ediciones que el usuario hace a las propuestas.
