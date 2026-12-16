@@ -17,6 +17,7 @@ import interfaz_calendario
 import interfaz_dia
 import interfaz_hechas
 import interfaz_plan
+import interfaz_reparto
 import interfaz_semana
 from planificador import presentacion as vista
 from planificador import duraciones, rutina
@@ -74,6 +75,7 @@ def abrir_en_plan(fecha: date) -> None:
 def acciones_de_la_semana(dias: list) -> None:
     interfaz_hechas.boton_de_semana(dias)
     interfaz_calendario.botones(dias)
+    interfaz_reparto.seccion()
 
 
 def al_cambiar_de_dia() -> None:
@@ -109,6 +111,16 @@ def sincronizar_mi_dia() -> tuple[list[str], bool]:
         estado.datos = nuevo
         estado.version += 1
     return avisos, hay_quitados
+
+
+def factores_de_la_semana(factores: dict[str, float]) -> dict[str, float]:
+    """Los factores para repartir la semana, que siempre trabaja con lo guardado."""
+    if estado.origen == MI_DIA:
+        return factores
+    try:
+        return duraciones.factores_del_historial(Almacen())
+    except interfaz_datos.ERRORES:
+        return {}
 
 
 def factores_aprendidos(activos: bool) -> dict[str, float]:
@@ -434,6 +446,7 @@ def principal() -> None:
         seccion_algoritmos(dia)
     interfaz_hechas.mostrar_dialogo()
     interfaz_calendario.mostrar_dialogo()
+    interfaz_reparto.mostrar_dialogo(factores_de_la_semana(factores))
     for pestana, nombre in zip(pestanas_de_datos, interfaz_datos.SECCIONES):
         with pestana:
             interfaz_datos.mostrar(nombre)
