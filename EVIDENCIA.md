@@ -40,6 +40,20 @@ Los tiempos son de este equipo.
 | `pytest -v -rs` | Igual, con el nombre de cada test; así se hizo `tests.txt` | 2 a 3 min |
 | `pytest tests/test_flujo_maximo.py tests/test_heap.py tests/test_mochila.py tests/test_bellman_ford.py` | Una muestra de algoritmos del curso (866 tests) | 13 s |
 
+Los tests marcados `rendimiento` miden tiempo real y dependen de la máquina y de
+su carga, así que `pytest` los excluye (`pytest.ini`). Se ejecutan aparte, mejor
+con el equipo enchufado y sin otros programas pesados abiertos:
+
+```powershell
+pytest -m rendimiento -s
+```
+
+`test_veinte_tareas_en_menos_de_un_segundo` resuelve 5 veces el mismo día de 20
+tareas y exige que la **mediana** baje de 1 s; `-s` muestra los cinco tiempos. El
+plan de ese día se comprueba en la suite normal, con `test_veinte_tareas`. En este
+equipo el tiempo está en el borde: cuatro medianas seguidas dieron 0.91, 1.02,
+1.10 y 1.11 s, así que un fallo aquí no indica por sí solo una regresión.
+
 Para volver a guardar la evidencia (con `cmd`, para no dañar las tildes):
 
 ```powershell

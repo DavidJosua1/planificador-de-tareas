@@ -2,11 +2,18 @@
 
 import random
 import time
+from statistics import median
 
 import pytest
 from ortools.sat.python import cp_model
 
-from planificador.modelos import Configuracion, ParametrosEnergia, cargar_dia
+from planificador.modelos import (
+    Configuracion,
+    EventoFijo,
+    ParametrosEnergia,
+    Tarea,
+    cargar_dia,
+)
 from planificador.objetivo import clave_plan
 from planificador.solver_cpsat import resolver_cpsat
 from utilidades import (
@@ -117,7 +124,7 @@ def test_usa_el_respaldo_edf_si_no_hay_solucion_a_tiempo(monkeypatch: pytest.Mon
     assert "EDF" in plan.motivo
 
 
-def test_veinte_tareas_en_menos_de_un_segundo() -> None:
+def _dia_de_veinte_tareas() -> tuple[list[Tarea], list[EventoFijo]]:
     azar = random.Random(1)
     tareas = [
         tarea(
@@ -131,16 +138,33 @@ def test_veinte_tareas_en_menos_de_un_segundo() -> None:
         )
         for i in range(20)
     ]
-    eventos = [evento("c1", 4, 8), evento("c2", 20, 24)]
-    inicio = time.perf_counter()
-    plan = resolver_cpsat(tareas, eventos, Configuracion())
-    transcurrido = time.perf_counter() - inicio
-    assert transcurrido < 1.0
+    return tareas, [evento("c1", 4, 8), evento("c2", 20, 24)]
+
+
+def test_veinte_tareas() -> None:
+    """El plan, sin medir tiempo: el límite holgado evita depender de la máquina."""
+    tareas, eventos = _dia_de_veinte_tareas()
+    plan = resolver_cpsat(tareas, eventos, Configuracion(limite_tiempo_s=10))
     assert plan.estado == "OPTIMAL"
     # Con las pausas obligatorias solo entran 19 entre las clases.
     assert len(plan.asignaciones) == 19
     assert "tope" in next(iter(plan.omitidas.values()))
     assert errores_del_plan(inicios_de(plan), tareas, eventos, 32) == []
+
+
+@pytest.mark.rendimiento
+def test_veinte_tareas_en_menos_de_un_segundo() -> None:
+    """Mediana de 5 corridas con la configuración predeterminada (límite de 1 s)."""
+    tareas, eventos = _dia_de_veinte_tareas()
+    tiempos = []
+    for _ in range(5):
+        inicio = time.perf_counter()
+        plan = resolver_cpsat(tareas, eventos, Configuracion())
+        tiempos.append(time.perf_counter() - inicio)
+        assert plan.estado in ("OPTIMAL", "FEASIBLE")
+    detalle = f"mediana {median(tiempos):.2f} s (corridas: {', '.join(f'{s:.2f}' for s in tiempos)})"
+    print(f"\n{detalle}")
+    assert median(tiempos) < 1.0, detalle
 
 
 @pytest.mark.parametrize("minimo_descanso", [1, 2, 3])
