@@ -97,6 +97,39 @@ def test_el_grafico_de_una_semana_vacia() -> None:
     assert len(especificacion["layer"]) == 1
 
 
+def semana_con(*bloques: tuple[int, int]) -> list[semana.DiaDeSemana]:
+    return [semana.DiaDeSemana(
+        LUNES, [semana.Bloque(LUNES, "x", semana.TAREA, a, b, str(a)) for a, b in bloques]
+    )]
+
+
+@pytest.mark.parametrize(
+    ("bloques", "todas", "esperado"),
+    [
+        ([(8, 12), (20, 24)], False, (10, 18)),  # solo las horas con algo
+        ([(9, 10)], False, (10, 11)),  # de 10:30 a 11:00: se redondea a horas enteras
+        ([(8, 12), (20, 24)], True, (6, 22)),
+        ([(30, 34)], True, (6, 23)),  # todas las horas nunca recorta lo que hay
+        ([], False, (6, 22)),
+    ],
+)
+def test_rango_de_horas(bloques: list, todas: bool, esperado: tuple[int, int]) -> None:
+    assert semana.rango_de_horas(semana_con(*bloques), todas) == esperado
+
+
+@pytest.mark.parametrize("bloques", [[(8, 12)], [(2, 30)]])
+def test_cada_hora_mide_lo_mismo_sea_cual_sea_el_rango(bloques: list) -> None:
+    dias = semana_con(*bloques)
+    desde, hasta = semana.rango_de_horas(dias)
+    assert semana.grafico(dias).to_dict()["height"] == (hasta - desde) * semana.ALTO_HORA
+
+
+def test_el_nombre_completo_sale_tambien_sobre_el_texto(base: Almacen) -> None:
+    capas = semana.grafico(semana.leer_semana(LUNES, base)).to_dict()["layer"]
+    texto = next(c for c in capas if c["mark"]["type"] == "text")
+    assert "nombre" in [t["field"] for t in texto["encoding"]["tooltip"]]
+
+
 # --- La vista ----------------------------------------------------------------
 
 

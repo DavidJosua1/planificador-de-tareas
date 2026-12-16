@@ -45,6 +45,16 @@
   color: inherit !important;
 }
 
+/* Vista semanal: siete columnas legibles. Si no caben, se desplaza en horizontal
+   en vez de comprimirse. */
+[data-testid="stVerticalBlock"].st-key-semana_rejilla {
+  overflow-x: auto;
+}
+
+[data-testid="stVerticalBlock"].st-key-semana_rejilla > * {
+  min-width: 940px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   [data-testid="stApp"] button,
   [data-testid="stApp"] summary,

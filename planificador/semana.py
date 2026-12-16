@@ -6,6 +6,7 @@ del plan guardado de esa fecha. Nada de esto resuelve ni escribe.
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from math import ceil, floor
 from typing import Any
 
 import altair as alt
@@ -23,6 +24,8 @@ PAUSA = "Pausa"
 TAREA = "Tarea"
 HECHA = "Hecha"
 TIPOS = [OCUPADO, PAUSA, TAREA, HECHA]
+ALTO_HORA = 56  # píxeles por hora: un bloque de 30 min mide 28 y le cabe su nombre
+JORNADA = (6, 22)  # lo que se ve con «todas las horas» o en una semana vacía
 
 
 def lunes_de(fecha: date) -> date:
@@ -104,7 +107,19 @@ def estado_del_dia(dia: DiaDeSemana) -> str:
     return f"Con plan ({cuantas})" if dia.pendientes else "Con plan"
 
 
-def grafico(dias: list[DiaDeSemana], oscuro: bool = False) -> Any:
+def rango_de_horas(dias: list[DiaDeSemana], todas: bool = False) -> tuple[int, int]:
+    """Horas enteras entre las que se dibuja la semana: por defecto, las que tienen algo."""
+    bloques = [b for d in dias for b in d.bloques]
+    if not bloques:
+        return JORNADA
+    desde = floor(min(franja_a_horas_decimales(b.inicio) for b in bloques))
+    hasta = ceil(max(franja_a_horas_decimales(b.fin) for b in bloques))
+    if todas:
+        return min(JORNADA[0], desde), max(JORNADA[1], hasta)
+    return desde, hasta
+
+
+def grafico(dias: list[DiaDeSemana], oscuro: bool = False, todas_las_horas: bool = False) -> Any:
     """La semana como rejilla de calendario: días en horizontal y horas en vertical."""
     orden = [etiqueta(d.fecha) for d in dias]
     filas = [
@@ -115,23 +130,23 @@ def grafico(dias: list[DiaDeSemana], oscuro: bool = False) -> Any:
             "tipo": b.tipo,
             "desde": franja_a_horas_decimales(b.inicio),
             "hasta": franja_a_horas_decimales(b.fin),
+            "centro": franja_a_horas_decimales(b.inicio) + 0.25,  # de su primera media hora
             "horario": vista._horario(b.inicio, b.fin, Dia(fecha=b.fecha).configuracion),
         }
         for d in dias
         for b in d.bloques
     ]
-    inicio = min([6.0, *(f["desde"] for f in filas)])
-    fin = max([22.0, *(f["hasta"] for f in filas)])
+    inicio, fin = rango_de_horas(dias, todas_las_horas)
     x = alt.X(
         "dia:N",
         sort=orden,
-        scale=alt.Scale(domain=orden, paddingInner=0.06),
+        scale=alt.Scale(domain=orden, paddingInner=0.16),
         axis=alt.Axis(orient="top", labelAngle=0, title=None, ticks=False, domain=False),
     )
     escala_y = alt.Scale(domain=[fin, inicio], nice=False)
     eje_y = alt.Axis(
-        title=None, tickCount=int(fin - inicio), domain=False, ticks=False,
-        labelExpr="datum.value + ':00'",
+        title=None, values=list(range(inicio, fin + 1)), domain=False, ticks=False,
+        labelExpr="(datum.value < 10 ? '0' : '') + datum.value + ':00'",
     )
     gris = "#6b7280" if oscuro else "#b4b4b4"
     colores = alt.Scale(
@@ -159,8 +174,13 @@ def grafico(dias: list[DiaDeSemana], oscuro: bool = False) -> Any:
     capas = [fondo]
     if filas:
         base = alt.Chart(alt.Data(values=filas))
+        detalle = [
+            alt.Tooltip("nombre:N", title="Nombre"),
+            alt.Tooltip("tipo:N", title="Tipo"),
+            alt.Tooltip("horario:N", title="Horario"),
+        ]
         capas.append(
-            base.mark_rect(cornerRadius=4).encode(
+            base.mark_rect(cornerRadius=4, yOffset=1, y2Offset=-1).encode(
                 x=x,
                 y=alt.Y("desde:Q", scale=escala_y, axis=eje_y),
                 y2="hasta:Q",
@@ -168,17 +188,30 @@ def grafico(dias: list[DiaDeSemana], oscuro: bool = False) -> Any:
                     "tipo:N", scale=colores,
                     legend=alt.Legend(orient="bottom", title=None, columns=4),
                 ),
-                tooltip=[
-                    alt.Tooltip("nombre:N", title="Nombre"),
-                    alt.Tooltip("tipo:N", title="Tipo"),
-                    alt.Tooltip("horario:N", title="Horario"),
-                ],
+                tooltip=detalle,
             )
         )
         capas.append(
             base.mark_text(
-                align="center", baseline="top", dy=3, fontSize=11, color="white",
-                limit=alt.expr("width / 7 - 10"),
-            ).encode(x=x, y=alt.Y("desde:Q", scale=escala_y), text="nombre:N")
+                align="center", baseline="middle", fontSize=12,
+                limit=alt.expr("bandwidth('x') - 10"),
+            ).encode(
+                x=x,
+                y=alt.Y("centro:Q", scale=escala_y),
+                text="nombre:N",
+                # Letra oscura sobre los fondos claros (pausas y, en tema claro, lo ocupado).
+                color=alt.condition(
+                    alt.FieldOneOfPredicate("tipo", [PAUSA] if oscuro else [PAUSA, OCUPADO]),
+                    alt.value("#1f2937"), alt.value("white"),
+                ),
+                tooltip=detalle,  # el nombre completo también al pasar por encima del texto
+            )
         )
-    return alt.layer(*capas).properties(height=560)
+    return (
+        alt.layer(*capas)
+        .resolve_scale(color="independent")
+        .properties(
+            height=(fin - inicio) * ALTO_HORA,
+            autosize=alt.AutoSizeParams(type="fit-x", contains="padding"),
+        )
+    )

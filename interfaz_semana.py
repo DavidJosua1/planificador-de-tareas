@@ -59,14 +59,17 @@ def mostrar(abrir: Callable[[date], None], extra: Callable[[list], None] = lambd
         st.error(f"No se pudieron leer tus datos guardados: {vista.mensaje_de_error(fallo)}")
         return
 
+    todas = st.toggle("Mostrar todas las horas", key="semana_todas_las_horas")
     clave = f"semana_grafico_{lunes.isoformat()}_{estado.get('semana_clics', 0)}"
-    st.altair_chart(
-        semana.grafico(dias, st.context.theme.type == "dark"),
-        width="stretch",
-        key=clave,
-        selection_mode="abrir",
-        on_select=lambda: _al_elegir_en_el_grafico(clave, abrir),
-    )
+    # El contenedor da el desplazamiento horizontal en ventanas estrechas (styles.css).
+    with st.container(key="semana_rejilla"):
+        st.altair_chart(
+            semana.grafico(dias, st.context.theme.type == "dark", todas),
+            width="stretch",
+            key=clave,
+            selection_mode="abrir",
+            on_select=lambda: _al_elegir_en_el_grafico(clave, abrir),
+        )
     st.caption("Pulsa un día para abrir su plan.")
     with st.container(horizontal=True):
         for dia in dias:
