@@ -21,7 +21,7 @@ import interfaz_propuestas
 import interfaz_reparto
 import interfaz_semana
 from planificador import presentacion as vista
-from planificador import duraciones, preferencias, rutina
+from planificador import duraciones, preferencias, rutina, verdi
 from planificador.almacen import Almacen
 from planificador.ejecucion import (
     AVISO_REPRODUCIBLE_CORTADO,
@@ -38,6 +38,7 @@ from planificador.riesgo import SIMULACIONES_PREDETERMINADAS
 RAIZ = Path(__file__).parent
 EJEMPLOS = RAIZ / "datos" / "ejemplos"
 ESTILOS = RAIZ / "assets" / "styles.css"  # solo lo que el tema no cubre
+LOGO = str(RAIZ / "assets" / "verdi.svg")  # el dibujo de `verdi.dibujar()`
 EJEMPLO_INICIAL = "dia_universitario.json"
 DIA_NUEVO = "Día nuevo (vacío)"
 MI_DIA = interfaz_datos.MI_DIA
@@ -273,6 +274,43 @@ def resaltar(filas: list[dict], color: Callable[[pd.Series], str]):
     return pd.DataFrame(filas).style.apply(lambda f: [color(f)] * len(f), axis=1)
 
 
+# --- Verdi -------------------------------------------------------------------
+
+
+def plan_a_la_vista() -> tuple[Dia, Plan, dict] | None:
+    """El plan recién calculado o, si no hay, el guardado de la fecha abierta."""
+    resultado = estado.get("resultado")
+    if resultado is not None:
+        return resultado["dia"], resultado["ejecucion"].plan, resultado["riesgo"]
+    if estado.origen != MI_DIA:
+        return None
+    try:
+        guardado = Almacen().plan_guardado(date.fromisoformat(estado.datos["fecha"]))
+    except interfaz_datos.ERRORES:
+        return None  # la pestaña «Plan» ya muestra el error
+    if guardado is None:
+        return None
+    dia, ejecucion, riesgo = interfaz_plan.como_resultado(guardado)
+    return dia, ejecucion.plan, riesgo
+
+
+def saludo_de_verdi(dia: Dia, umbral: float) -> str:
+    """La cabecera con Verdi: su cara y su frase resumen el plan a la vista."""
+    visto = plan_a_la_vista()
+    if visto is None:
+        tareas = len(dia.tareas) + len(dia.eventos)
+        return verdi.cabecera(*verdi.mensaje(tareas, None))
+    dia, plan, riesgo = visto
+    if plan.estado in ("INFEASIBLE", "UNKNOWN"):
+        return verdi.cabecera(*verdi.mensaje(len(dia.tareas), plan.estado))
+    dia, plan = rutina.separar_pausas(dia, plan)
+    filas = vista.filas_de_riesgo(dia, plan, riesgo, umbral)
+    en_riesgo = sum(f["Estado"] != vista.A_TIEMPO for f in filas)
+    return verdi.cabecera(
+        *verdi.mensaje(len(dia.tareas), plan.estado, len(plan.asignaciones), en_riesgo)
+    )
+
+
 # --- Pestaña "Algoritmos del curso" ------------------------------------------
 
 
@@ -337,15 +375,16 @@ def seccion_algoritmos(dia: Dia) -> None:
 
 
 def principal() -> None:
-    st.set_page_config(page_title="Planificador de tareas", layout="wide")
+    st.set_page_config(page_title="Planificador de tareas", page_icon=LOGO, layout="wide")
     st.html(ESTILOS)
+    st.logo(LOGO, size="large")
     if "datos" not in estado:
         estado.origen = EJEMPLO_INICIAL
         cargar(EJEMPLO_INICIAL)
 
     avisos_mi_dia, hay_quitados = sincronizar_mi_dia()  # antes de dibujar: puede cambiar el día
 
-    st.title("Planificador inteligente de tareas")
+    cabecera = st.empty()  # se llena al final, cuando ya se sabe cómo quedó el plan
     lateral = st.sidebar
     opciones = [*sorted(r.name for r in EJEMPLOS.glob("*.json")), MI_DIA, DIA_NUEVO]
     lateral.selectbox("Día", opciones, key="origen", on_change=al_cambiar_de_dia)
@@ -398,6 +437,7 @@ def principal() -> None:
     try:
         dia = vista.con_modo_reproducible(vista.validar(estado.datos), reproducible)
     except ValueError as error:
+        cabecera.html(verdi.cabecera(verdi.SUSTO, "Hay algo mal en este día."))
         st.error(f"El día no es válido: {error}")
         return
     lateral.download_button(
@@ -428,7 +468,7 @@ def principal() -> None:
                 f"{vista.MAX_TAREAS_CURSO} tareas. Usa CP-SAT."
             )
         else:
-            with st.spinner("Planificando..."):
+            with st.spinner("Verdi está armando tu día..."):
                 calculado = duraciones.resolver(
                     preferencias.aplicar(dia, pesos), factores, solver,
                     vista.LIMITE_NODOS_COMPARACION, partir=True,
@@ -442,6 +482,8 @@ def principal() -> None:
                 "factores": calculado.factores,
             }
             lateral.success("Plan listo. Míralo en la pestaña «Plan».")
+
+    cabecera.html(saludo_de_verdi(dia, umbral))
 
     pestana_dia, pestana_plan, pestana_algoritmos, *pestanas_de_datos = st.tabs(
         ["Día", "Plan", "Algoritmos del curso", *interfaz_datos.SECCIONES]

@@ -6,12 +6,14 @@ address = "127.0.0.1"
 [browser]
 gatherUsageStats = false
 
-# Tema sobrio: fondo claro cálido o grafito, y un solo acento tomado de la rampa
-# azul del Gantt (planificador/presentacion.py). Lo que no cubre el tema está en
-# assets/styles.css.
+# El aspecto del juego (docs/juego.html): bloques de esquinas rectas, letra de
+# máquina en los títulos, cielo claro de día o noche azul, y el verde de Verdi.
+# El acento sigue saliendo de la rampa azul del Gantt (planificador/presentacion.py).
+# Lo que no cubre el tema está en assets/styles.css.
 [theme]
-baseRadius = "0.375rem"
-buttonRadius = "0.375rem"
+baseRadius = "none"
+buttonRadius = "none"
+headingFont = "Consolas, 'Cascadia Mono', 'Lucida Console', monospace"
 showWidgetBorder = true
 showSidebarBorder = true
 headingFontSizes = ["1.75rem", "1.25rem", "1.1rem"]
@@ -21,12 +23,13 @@ metricValueFontWeight = 600
 
 [theme.light]
 primaryColor = "#1b64be"
-backgroundColor = "#faf9f7"
-secondaryBackgroundColor = "#f1efea"
-textColor = "#26251f"
-borderColor = "#dedbd3"
-dataframeBorderColor = "#dedbd3"
-dataframeHeaderBackgroundColor = "#f1efea"
+backgroundColor = "#eaf4fd"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#1f2430"
+borderColor = "#8b93a7"
+dataframeBorderColor = "#8b93a7"
+dataframeHeaderBackgroundColor = "#e4e6ec"
+greenColor = "#1f8a48"
 blueColor = "#1b64be"
 linkColor = "#1b64be"
 chartCategoricalColors = ["#84b9f3", "#257de0", "#0f4a96", "#b5b5b5"]
@@ -35,14 +38,20 @@ chartSequentialColors = [
   "#519ced", "#338ced", "#257de0", "#1b64be", "#0f4a96",
 ]
 
+# La barra lateral es la ficha gris del juego.
+[theme.light.sidebar]
+backgroundColor = "#e4e6ec"
+secondaryBackgroundColor = "#ffffff"
+
 [theme.dark]
 primaryColor = "#2370cd"
-backgroundColor = "#17181a"
-secondaryBackgroundColor = "#202225"
-textColor = "#e8e7e3"
-borderColor = "#34373c"
-dataframeBorderColor = "#34373c"
-dataframeHeaderBackgroundColor = "#202225"
+backgroundColor = "#0a1126"
+secondaryBackgroundColor = "#141d3d"
+textColor = "#e8ecf6"
+borderColor = "#46547f"
+dataframeBorderColor = "#46547f"
+dataframeHeaderBackgroundColor = "#141d3d"
+greenColor = "#3dff7a"
 blueColor = "#338ced"
 linkColor = "#9dc8f7"
 chartCategoricalColors = ["#1757ac", "#338ced", "#9dc8f7", "#6b6b6b"]
@@ -50,3 +59,9 @@ chartSequentialColors = [
   "#0e3d7e", "#0f4a96", "#1757ac", "#1b64be", "#2370cd",
   "#338ced", "#519ced", "#6aabf1", "#84b9f3", "#9dc8f7",
 ]
+
+# De noche, la barra lateral es la fábrica de código donde vive Verdi.
+[theme.dark.sidebar]
+backgroundColor = "#04120a"
+secondaryBackgroundColor = "#0e2b1a"
+borderColor = "#2b5a40"

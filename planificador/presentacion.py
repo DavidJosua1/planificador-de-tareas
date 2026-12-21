@@ -815,7 +815,7 @@ def graficos_del_plan(
     orden = list(dict.fromkeys(b["fila"] for b in barras))
     gantt = (
         alt.Chart(alt.Data(values=barras))
-        .mark_bar(cornerRadius=4)
+        .mark_bar(cornerRadius=0, stroke="#1f2430", strokeWidth=1.5)
         .encode(
             # La única cuadrícula del Gantt: las horas.
             x=alt.X("inicio:Q", scale=escala_horas, axis=eje_horas(True)),

@@ -15,6 +15,42 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Bloques como los del juego: borde grueso y bisel en botones, cifras y avisos. */
+[data-testid="stApp"] [data-testid="stBaseButton-secondary"],
+[data-testid="stApp"] [data-testid="stBaseButton-primary"] {
+  border: 3px solid #1f2430;
+  box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.45), inset -2px -2px 0 rgba(0, 0, 0, 0.22);
+  font-family: Consolas, "Cascadia Mono", "Lucida Console", monospace;
+}
+
+[data-testid="stApp"] [data-testid="stBaseButton-secondary"]:active,
+[data-testid="stApp"] [data-testid="stBaseButton-primary"]:active {
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.3);
+}
+
+[data-testid="stMetric"] {
+  border-width: 3px !important;
+  box-shadow: inset 3px 3px 0 rgba(255, 255, 255, 0.35), inset -3px -3px 0 rgba(0, 0, 0, 0.16);
+}
+
+[data-testid="stAlertContainer"] {
+  border: 3px solid rgba(31, 36, 48, 0.55);
+}
+
+/* La barra lateral es un bloque de pasto: verde arriba, tierra al costado. */
+[data-testid="stSidebar"] {
+  border-top: 12px solid #5aa344;
+  border-right: 5px solid #7a5230;
+}
+
+/* Las pestañas, como casillas de inventario. */
+[data-testid="stApp"] [data-testid="stTab"] {
+  border: 2px solid rgba(128, 138, 165, 0.6);
+  border-bottom: 0;
+  padding-inline: 12px;
+  font-family: Consolas, "Cascadia Mono", "Lucida Console", monospace;
+}
+
 /* Lo que flota lleva un borde de 1px en vez de sombra. */
 [data-testid="stElementToolbarButtonContainer"],
 [data-testid="stSelectboxVirtualDropdown"],
