@@ -1,0 +1,2291 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planificador inteligente de tareas · SIS214</title>
+<style>
+  :root {
+    --fondo: #070b16;
+    --panel: rgba(13, 19, 38, .78);
+    --borde: rgba(255, 255, 255, .09);
+    --texto: #e8ecf6;
+    --tenue: #9aa6c4;
+    --acento: #4f8cff;
+    --alta: #ff7a59;
+    --media: #4f8cff;
+    --baja: #4fd1b0;
+    --evento: #7b88a6;
+    --ok: #5fd38d;
+    --aviso: #ffb454;
+    --mal: #ff5d6c;
+    --sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fondo); color: var(--texto); font-family: var(--sans); }
+  body { background: radial-gradient(1200px 720px at 70% 45%, #16224d 0%, #0a1126 48%, #070b16 100%); }
+  #lienzo { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+  body.sin3d #lienzo { display: none; }
+  #velo { position: fixed; inset: 0; z-index: 1; pointer-events: none; transition: opacity .6s;
+    background: linear-gradient(90deg, rgba(7,11,22,.88) 0, rgba(7,11,22,.6) 36vw, rgba(7,11,22,0) 55vw); }
+  body.centrado #velo { opacity: 0; }
+  #etiquetas { position: fixed; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+  .etq { position: absolute; left: 0; top: 0; width: 0; height: 0; visibility: hidden; opacity: 0; will-change: transform; }
+  .etq-t { position: absolute; left: 0; bottom: var(--h, 6px); transform: translateX(-50%); white-space: nowrap;
+    font: 600 12px/1.2 var(--sans); padding: 3px 7px; border-radius: 6px; color: var(--texto);
+    background: rgba(7,11,22,.72); border: 1px solid rgba(255,255,255,.14); }
+  .etq-t small { font-weight: 500; color: var(--tenue); margin-left: 4px; }
+  .etq-tallo { position: absolute; left: 0; bottom: 0; width: 1px; height: var(--h, 6px); background: rgba(255,255,255,.32); }
+  .etq-nodo .etq-t { font-size: 13px; }
+  .etq-hora .etq-t { background: none; border: 0; color: var(--tenue); font: 500 11px var(--mono); padding: 0; }
+  .etq-hora .etq-tallo { display: none; }
+  .etq-aviso .etq-t { color: var(--aviso); border-color: rgba(255,180,84,.5); }
+  .etq-mal .etq-t { color: var(--mal); border-color: rgba(255,93,108,.5); }
+  .etq-ok .etq-t { color: var(--ok); border-color: rgba(95,211,141,.5); }
+  .etq-algo .etq-t { font-size: 11px; background: rgba(7,11,22,.55); }
+  .etq-algo.activa .etq-t { color: #fff; border-color: rgba(255,255,255,.55); }
+  .prob { margin-left: 5px; font-weight: 700; }
+  .prob.ok { color: var(--ok); } .prob.mid { color: var(--aviso); }
+
+  /* ---- diapositivas ---- */
+  main { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+  .diapo { position: absolute; inset: 0; padding: 6vh 5vw 11vh; display: flex; align-items: center;
+    opacity: 0; visibility: hidden; transform: translateY(14px);
+    transition: opacity .45s ease, transform .45s ease, visibility 0s .45s; }
+  .diapo.activa { opacity: 1; visibility: visible; transform: none; transition: opacity .55s ease .12s, transform .55s ease .12s, visibility 0s; }
+  .col { width: min(38vw, 640px); pointer-events: auto; }
+  .diapo.ancha .col { width: min(47vw, 800px); }
+  .diapo.centro { justify-content: center; text-align: center; }
+  .diapo.centro .col { width: min(66vw, 940px); }
+  .vidrio { background: var(--panel); border: 1px solid var(--borde); border-radius: 18px; padding: 3.2vh 3vw; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  .kicker { margin: 0 0 1.6vh; font: 600 clamp(.68rem,.82vw,.86rem)/1.2 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--acento); }
+  h1 { margin: 0 0 2.2vh; font-size: clamp(1.55rem, 2.85vw, 3rem); line-height: 1.1; font-weight: 700; letter-spacing: -.02em; text-wrap: balance; }
+  h1.grande { font-size: clamp(2.2rem, 4.8vw, 5rem); }
+  p, li { font-size: clamp(.92rem, 1.22vw, 1.28rem); line-height: 1.5; color: var(--tenue); }
+  p { margin: 0 0 1.4vh; }
+  .sub { font-size: clamp(1.05rem, 1.7vw, 1.8rem); color: var(--texto); }
+  .meta { font-size: clamp(.8rem, .98vw, 1.05rem); margin-top: 3.4vh; }
+  .pista { margin-top: 3vh; font-size: clamp(.75rem,.9vw,.95rem); opacity: .75; }
+  kbd { font: 600 .85em var(--mono); padding: 2px 7px; border: 1px solid var(--borde); border-bottom-width: 2px; border-radius: 6px; background: rgba(255,255,255,.06); color: var(--texto); }
+  b, strong { color: var(--texto); font-weight: 650; }
+  code, .mono { font-family: var(--mono); }
+  .panel { background: var(--panel); border: 1px solid var(--borde); border-radius: 14px; padding: 1.5vh 1.2vw; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  ul.lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.1vh; }
+  ul.lista li { display: grid; grid-template-columns: 1.4em 1fr; align-items: baseline; }
+  ul.lista li::before { content: "▸"; color: var(--acento); }
+  ul.visto li::before { content: "✓"; color: var(--ok); font-weight: 700; }
+
+  /* aparición escalonada al entrar a una diapositiva */
+  .diapo.activa .esc > * { animation: entra .6s cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(var(--i, 0) * 90ms + 180ms); }
+  @keyframes entra { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+  /* pasos dentro de una diapositiva */
+  [data-desde] { opacity: 0; transform: translateY(10px); transition: opacity .4s, transform .4s; }
+  [data-desde].on { opacity: 1; transform: none; }
+  .apila { display: grid; }
+  .apila > * { grid-area: 1 / 1; opacity: 0; transform: translateY(10px); transition: opacity .35s, transform .35s; pointer-events: none; }
+  .apila > .on { opacity: 1; transform: none; pointer-events: auto; }
+  .apila > * > p:last-child { margin-bottom: 0; }
+
+  /* tarjetas */
+  .tarjetas { display: grid; gap: 1.5vh; }
+  .tarjeta { display: grid; grid-template-columns: 2.6em 1fr; gap: .2vh 1vw; padding: 1.4vh 1.1vw; border-radius: 14px; background: var(--panel); border: 1px solid var(--borde); }
+  .tarjeta .num { grid-row: span 3; align-self: center; font: 700 clamp(1.3rem,2.2vw,2.3rem)/1 var(--mono); color: var(--acento); }
+  .tarjeta h3 { margin: 0; font-size: clamp(1rem,1.4vw,1.5rem); }
+  .tarjeta .ref { font: 500 clamp(.7rem,.82vw,.88rem) var(--mono); color: var(--tenue); }
+  .tarjeta .con { font-size: clamp(.85rem,1.05vw,1.1rem); color: var(--ok); }
+  .paso { display: grid; grid-template-columns: 2.4em 1fr; gap: 0 .9vw; padding: 1.2vh 1vw; border-radius: 14px; border: 1px solid var(--borde); background: rgba(13,19,38,.5);
+    opacity: .5; transition: opacity .4s, border-color .4s, background .4s, transform .4s; }
+  .paso.on { opacity: 1; border-color: var(--acento); background: rgba(79,140,255,.14); transform: translateX(8px); }
+  .paso.hecho { opacity: .85; }
+  .paso .n { grid-row: span 2; align-self: center; font: 700 clamp(1.1rem,1.7vw,1.8rem)/1 var(--mono); color: var(--acento); }
+  .paso.hecho .n { color: var(--ok); }
+  .paso h3 { margin: 0; font-size: clamp(.98rem,1.3vw,1.4rem); }
+  .paso p { margin: 0; font-size: clamp(.8rem,.98vw,1.05rem); }
+  .etiqueta-algo { display: inline-block; margin: 0 .35em .35em 0; padding: .1em .55em; border-radius: 999px; font: 500 clamp(.7rem,.85vw,.9rem) var(--mono); color: var(--texto); background: rgba(79,140,255,.18); border: 1px solid rgba(79,140,255,.4); }
+  .o { font: 600 .92em var(--mono); color: var(--aviso); }
+
+  /* calculadora de combinaciones */
+  .calc { display: grid; gap: 1.1vh; }
+  .calc label { font-size: clamp(.9rem,1.1vw,1.15rem); color: var(--tenue); }
+  .calc input[type=range] { width: 100%; accent-color: var(--acento); }
+  .cifra { font: 700 clamp(1.5rem,2.9vw,3rem)/1.05 var(--mono); color: var(--texto); letter-spacing: -.02em; word-break: break-all; }
+  .cifra-sub { font: 500 clamp(.8rem,.95vw,1rem) var(--mono); color: var(--tenue); }
+  .fila { display: flex; justify-content: space-between; gap: 1vw; align-items: baseline; border-top: 1px solid var(--borde); padding-top: 1vh; font-size: clamp(.85rem,1.02vw,1.1rem); color: var(--tenue); }
+  .fila b { font: 700 clamp(1.1rem,1.7vw,1.8rem) var(--mono); color: var(--aviso); white-space: nowrap; }
+
+  /* contadores y leyendas */
+  .gran { font: 700 clamp(2rem,4vw,4.2rem)/1 var(--mono); color: var(--texto); letter-spacing: -.03em; }
+  .gran small { font-size: .38em; color: var(--tenue); font-weight: 500; letter-spacing: 0; margin-left: .4em; }
+  .leyenda { display: flex; flex-wrap: wrap; gap: .5vh 1.1vw; margin-top: 1.4vh; font-size: clamp(.75rem,.9vw,.95rem); color: var(--tenue); }
+  .leyenda i { display: inline-block; width: .8em; height: .8em; border-radius: 3px; margin-right: .4em; vertical-align: -.05em; }
+  .formula { font: 600 clamp(1rem,1.5vw,1.6rem) var(--mono); color: var(--texto); }
+  .formula span { color: var(--aviso); }
+  .resultado { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8vw; text-align: center; }
+  .resultado div { padding: 1vh .4vw; border-radius: 10px; background: rgba(255,255,255,.04); }
+  .resultado b { display: block; font: 700 clamp(1.3rem,2.3vw,2.4rem) var(--mono); }
+  .resultado span { font-size: clamp(.7rem,.85vw,.9rem); color: var(--tenue); }
+  .aviso-caja { border-left: 3px solid var(--aviso); padding: .6vh 1vw; background: rgba(255,180,84,.08); border-radius: 0 10px 10px 0; }
+  .mal-caja { border-left-color: var(--mal); background: rgba(255,93,108,.08); }
+  .ok-caja { border-left-color: var(--ok); background: rgba(95,211,141,.08); }
+  .tabla-mini { width: 100%; border-collapse: collapse; font: 500 clamp(.78rem,.95vw,1rem) var(--mono); margin: .8vh 0; }
+  .tabla-mini td, .tabla-mini th { padding: .45vh .6vw; text-align: right; border-bottom: 1px solid var(--borde); color: var(--tenue); }
+  .tabla-mini th { color: var(--texto); font-weight: 600; }
+  .tabla-mini tr:last-child td { color: var(--texto); font-weight: 700; border-bottom: 0; }
+
+  /* lista de algoritmos */
+  .algos { list-style: none; margin: 0 0 1.6vh; padding: 0; display: grid; gap: .7vh; }
+  .algos li { display: grid; grid-template-columns: 9.5em 11.5em 1fr; gap: .2vw .8vw; align-items: baseline; padding: .9vh .9vw; border-radius: 12px; border: 1px solid var(--borde); background: rgba(13,19,38,.6);
+    cursor: default; transition: background .25s, border-color .25s, transform .25s; }
+  .algos li:hover { background: rgba(79,140,255,.16); border-color: var(--acento); transform: translateX(6px); }
+  .algos li::before { content: none; }
+  .algos b { font-size: clamp(.84rem,1.02vw,1.08rem); }
+  .algos code { font-size: clamp(.72rem,.86vw,.92rem); color: var(--aviso); }
+  .algos span { font-size: clamp(.76rem,.92vw,.98rem); color: var(--tenue); line-height: 1.35; }
+  .algos .cat { display: inline-block; width: .6em; height: .6em; border-radius: 50%; margin-right: .5em; }
+
+  /* panel de código */
+  body.codigo-abierto .diapo.activa .col { opacity: 0; transform: translateX(-14px); pointer-events: none; transition: opacity .3s, transform .3s; }
+  .diapo .col { transition: opacity .4s .1s, transform .4s .1s; }
+  #codigo { position: fixed; left: 3vw; top: 8vh; max-height: calc(100vh - 19vh); width: min(44vw, 760px); z-index: 4; display: flex; flex-direction: column; gap: 1vh;
+    padding: 1.6vh 1.2vw; background: rgba(9,14,30,.92); border: 1px solid var(--borde); border-radius: 16px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    opacity: 0; visibility: hidden; transform: translateX(-18px); transition: opacity .35s, transform .35s, visibility 0s .35s; }
+  #codigo.abierto { opacity: 1; visibility: visible; transform: none; transition: opacity .4s .1s, transform .4s .1s, visibility 0s; }
+  .c-cab { display: flex; align-items: baseline; gap: .8vw; }
+  #c-archivo { font: 600 clamp(.78rem,.95vw,1rem) var(--mono); color: var(--texto); }
+  #c-func { font: 500 clamp(.72rem,.85vw,.9rem) var(--mono); color: var(--tenue); flex: 1; }
+  #c-cerrar { width: 1.9em; height: 1.9em; border-radius: 50%; border: 1px solid var(--borde); background: rgba(255,255,255,.06); color: var(--texto); cursor: pointer; }
+  #c-cerrar:hover { background: rgba(255,93,108,.4); }
+  .c-fila { display: flex; flex-wrap: wrap; gap: .4vh .5vw; align-items: center; }
+  .c-fila:empty { display: none; }
+  .c-fila .rotulo { font: 500 clamp(.68rem,.8vw,.85rem) var(--mono); color: var(--tenue); margin-right: .3vw; }
+  .chip { font: 600 clamp(.7rem,.84vw,.88rem) var(--mono); padding: .3em .8em; border-radius: 999px; border: 1px solid var(--borde); background: rgba(255,255,255,.05); color: var(--tenue); cursor: pointer; transition: background .2s, color .2s, border-color .2s; }
+  .chip:hover { color: var(--texto); border-color: rgba(255,255,255,.35); }
+  .chip.activa { background: rgba(79,140,255,.3); border-color: var(--acento); color: #fff; }
+  #c-nota { font-size: clamp(.78rem,.95vw,1rem); line-height: 1.45; color: var(--tenue); max-height: 17vh; overflow: auto; }
+  #c-nota:empty { display: none; }
+  #c-nota p { margin: 0 0 .5vh; font-size: inherit; }
+  #c-codigo { flex: 0 1 auto; min-height: 30vh; margin: 0; overflow: auto; position: relative; padding: .9vh .3vw; background: rgba(0,0,0,.3); border-radius: 10px; border: 1px solid var(--borde);
+    font: 500 clamp(.7rem,.84vw,.9rem)/1.6 var(--mono); color: #d7def2; }
+  .ln { white-space: pre; padding: 0 .7em; border-left: 3px solid transparent; transition: background .25s, opacity .25s; }
+  .ln.ctx { opacity: .82; }
+  .ln.dim { opacity: .42; }
+  .ln.on { opacity: 1; background: rgba(79,140,255,.2); border-left-color: var(--acento); }
+  .ln[data-ir] { cursor: pointer; }
+  .ln[data-ir]:hover { opacity: .95; background: rgba(255,255,255,.08); }
+  .k-c { color: #6f7da3; font-style: italic; } .k-s { color: #9ad6a6; } .k-k { color: #c792ea; font-style: normal; } .k-n { color: #ffb454; }
+  #c-vivo { font: 600 clamp(.72rem,.88vw,.92rem) var(--mono); color: var(--aviso); padding: .7vh .8vw; border-radius: 10px; background: rgba(255,180,84,.08); border: 1px solid rgba(255,180,84,.25); }
+  #c-vivo:empty { display: none; }
+  .algos li[data-nodo] { cursor: pointer; }
+  #c-pista { font-size: clamp(.66rem,.78vw,.82rem); color: var(--tenue); opacity: .75; }
+
+  /* barra de secciones (la rúbrica) */
+  #secciones { position: fixed; top: 1.4vh; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: .25vw; padding: .4vh .45vw; border-radius: 999px;
+    background: rgba(13,19,38,.62); border: 1px solid var(--borde); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); transition: opacity .4s; }
+  body.sin-sec #secciones { opacity: 0; pointer-events: none; }
+  #secciones button { font: 600 clamp(.6rem,.74vw,.8rem) var(--sans); padding: .42em .95em; border-radius: 999px; border: 0; background: none; color: var(--tenue); cursor: pointer; white-space: nowrap; transition: background .3s, color .3s; }
+  #secciones button:hover { color: var(--texto); }
+  #secciones button.vista { color: var(--texto); }
+  #secciones button.activa { background: var(--acento); color: #fff; }
+  .paso.mini { padding: .7vh 1vw; }
+  .paso.mini h3 { font-size: clamp(.92rem,1.2vw,1.28rem); }
+  .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 2.4vw; text-align: left; margin-top: 1.6vh; }
+  .dos h3 { margin: 0 0 1vh; font: 600 clamp(.72rem,.88vw,.92rem) var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--acento); }
+  .dos ul { margin: 0; }
+  @media (max-width: 900px) { #secciones { display: none; } .dos { grid-template-columns: 1fr; } }
+
+  /* barra inferior */
+  #barra { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 1.2vw; padding: 1.4vh 2vw; pointer-events: auto;
+    background: linear-gradient(0deg, rgba(7,11,22,.85), rgba(7,11,22,0)); }
+  #progreso { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: rgba(255,255,255,.06); }
+  #progreso i { display: block; height: 100%; width: 0; background: var(--acento); transition: width .45s; }
+  #barra button { width: 2.2em; height: 2.2em; border-radius: 50%; border: 1px solid var(--borde); background: rgba(255,255,255,.06); color: var(--texto); font-size: 1.1rem; cursor: pointer; transition: background .2s; }
+  #barra button:hover { background: rgba(79,140,255,.35); }
+  #puntos { display: flex; gap: .45vw; flex: 1; justify-content: center; flex-wrap: wrap; }
+  #puntos button { width: .75vw; min-width: 8px; height: .75vw; min-height: 8px; padding: 0; border-radius: 50%; background: rgba(255,255,255,.2); border: 0; transition: transform .25s, background .25s; }
+  #puntos button.activa { background: var(--acento); transform: scale(1.5); }
+  #puntos button.vista { background: rgba(255,255,255,.5); }
+  #contador { font: 500 .8rem var(--mono); color: var(--tenue); min-width: 8em; text-align: right; }
+  #aviso3d { display: none; position: fixed; top: 1.2vh; right: 1.2vw; z-index: 6; font: 500 .75rem var(--mono); color: var(--aviso); }
+  body.sin3d #aviso3d { display: block; }
+
+  @media (max-width: 900px) {
+    .col, .diapo.ancha .col { width: 90vw; }
+    .algos li { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .diapo, .diapo.activa, [data-desde], .apila > *, .paso { transition-duration: .01s; transition-delay: 0s; }
+    .diapo.activa .esc > * { animation: none; }
+  }
+#otra { position:fixed; inset:0; width:100%; height:100%; border:0; display:none; z-index:100; background:#070b16; }
+  #otra.ver { display:block; }
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<div id="velo"></div>
+<div id="etiquetas"></div>
+<nav id="secciones" aria-label="Secciones de la presentación"></nav>
+<div id="aviso3d">3D no disponible (sin conexión a three.js o sin WebGL): se muestra solo el contenido</div>
+
+<main>
+
+<!-- 1 · Portada -->
+<section class="diapo centro" data-id="portada" data-titulo="Portada" data-centro="1">
+  <div class="col vidrio esc">
+    <p class="kicker" style="--i:0">SIS214 · Análisis y Diseño de Algoritmos</p>
+    <h1 class="grande" style="--i:1">Planificador inteligente de tareas</h1>
+    <p class="sub" style="--i:2">Cómo convertir una lista de tareas en un horario óptimo</p>
+    <p class="meta" style="--i:3">David Josue Mamani Parillo · Ingeniería de Sistemas, UNA Puno<br>Docente: Allca Mamani Ubaldo</p>
+  </div>
+</section>
+
+<!-- 2 · El problema -->
+<section class="diapo" data-id="problema" data-sec="1" data-titulo="El problema">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Problema</p>
+    <h1 style="--i:1">Un día, muchas tareas y un solo reloj</h1>
+    <ul class="lista" style="--i:2">
+      <li><span><b>Clases y eventos fijos</b> que no se pueden mover</span></li>
+      <li><span><b>Plazos</b> que se cruzan entre sí</span></li>
+      <li><span>Tareas de <b>distinta importancia</b></span></li>
+      <li><span>Tareas que <b>dependen</b> de otras: no se puede entregar lo que aún no se hizo</span></li>
+      <li><span>Una <b>energía</b> que sube y baja durante el día</span></li>
+    </ul>
+    <p style="--i:3; margin-top:2.4vh">Hoy se resuelve a ojo, y a veces se descubre a las once de la noche que no cabía.</p>
+  </div>
+</section>
+
+<!-- 3 · Por qué es difícil -->
+<section class="diapo" data-id="dificil" data-sec="1" data-titulo="Por qué es difícil">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Problema · por qué es difícil</p>
+    <h1 style="--i:1">Cada tarea nueva multiplica por 33 las formas de armar el día</h1>
+    <p style="--i:2">El día tiene 32 franjas de 30 minutos. Cada tarea tiene <b>33 opciones</b>: empezar en una de las 32 franjas, o quedar fuera.</p>
+    <div class="panel calc" style="--i:3">
+      <label for="rango-n">Número de tareas: <b id="n-val">6</b> <span style="opacity:.6">(mueve la barra y mira el 3D)</span></label>
+      <input type="range" id="rango-n" min="1" max="10" value="6">
+      <div class="cifra" id="cifra">1 291 467 969</div>
+      <div class="cifra-sub">combinaciones = 33<sup id="exp">6</sup></div>
+      <div class="fila"><span>Probarlas todas, a mil millones por segundo:</span><b id="tiempo">1,3 s</b></div>
+    </div>
+    <p style="--i:4; margin-top:1.6vh">Además, planificar con ventanas, plazos y dependencias pertenece a una familia de problemas <b>NP-difíciles</b>: no se conoce un atajo general.</p>
+  </div>
+</section>
+
+<!-- 4 · Sesgos -->
+<section class="diapo" data-id="sesgos" data-sec="1" data-titulo="Planificamos mal">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Problema · el factor humano</p>
+    <h1 style="--i:1">Y además planificamos mal, de formas predecibles</h1>
+    <div class="tarjetas">
+      <div class="tarjeta" style="--i:2"><span class="num">1</span><h3>Subestimamos cuánto tardamos</h3><span class="ref">Buehler et al. (1994)</span><span class="con">→ el sistema simula el riesgo</span></div>
+      <div class="tarjeta" style="--i:3"><span class="num">2</span><h3>Rendimos menos a media tarde</h3><span class="ref">Monk (2005)</span><span class="con">→ una curva de energía del día</span></div>
+      <div class="tarjeta" style="--i:4"><span class="num">3</span><h3>Lo urgente le gana a lo importante</h3><span class="ref">Zhu et al. (2018)</span><span class="con">→ la prioridad manda primero</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- Objetivos -->
+<section class="diapo" data-id="objetivos" data-sec="2" data-titulo="Objetivos" data-pasos="6">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Objetivos</p>
+    <h1 style="--i:1">Diseñar, implementar y medir</h1>
+    <p style="--i:2"><b>Objetivo general:</b> un planificador diario que combine programación con restricciones y los algoritmos del curso, y que estime la probabilidad de cumplir cada plazo.</p>
+    <div class="tarjetas" style="gap:.9vh; --i:3">
+      <div class="paso mini" data-activo="1"><span class="n">1</span><h3>Modelar el día</h3><p>Restricciones duras y objetivo en dos etapas, con CP-SAT</p></div>
+      <div class="paso mini" data-activo="2"><span class="n">2</span><h3>Algoritmos de grafos</h3><p>DFS, orden topológico, Bellman-Ford y flujo máximo</p></div>
+      <div class="paso mini" data-activo="3"><span class="n">3</span><h3>Búsqueda en árboles</h3><p>Backtracking, ramificación y poda, y Las Vegas</p></div>
+      <div class="paso mini" data-activo="4"><span class="n">4</span><h3>Estimar el riesgo</h3><p>Monte Carlo: probabilidad de cumplir cada plazo</p></div>
+      <div class="paso mini" data-activo="5"><span class="n">5</span><h3>Medir con rigor</h3><p>Ablación y pruebas estadísticas de cada componente</p></div>
+      <div class="paso mini" data-activo="6"><span class="n">6</span><h3>Hacerlo usable</h3><p>Interfaz, persistencia local y planificación semanal</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 · La solución -->
+<section class="diapo" data-id="solucion" data-sec="3" data-titulo="La solución" data-pasos="1">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Diseño · la solución</p>
+    <h1 style="--i:1">Un solver arma el horario; lo demás lo valida o lo mide</h1>
+    <div class="apila" style="--i:2">
+      <div data-solo="0">
+        <ul class="lista">
+          <li><span><b>Entra:</b> tus tareas (duración, prioridad, plazo, energía) y tus clases fijas</span></li>
+          <li><span><b>Motor:</b> CP-SAT, el solver de restricciones de Google OR-Tools</span></li>
+          <li><span><b>Sale:</b> un horario que nunca rompe una regla</span></li>
+        </ul>
+        <p style="margin-top:2vh">Junto al solver, los algoritmos del curso se encargan de validar el día, comprobar que cabe y medir el riesgo.</p>
+      </div>
+      <div data-solo="1">
+        <ul class="lista visto">
+          <li><span>Nada se solapa: ni tareas ni clases</span></li>
+          <li><span>Decide <b>qué entra</b> primero, según la prioridad</span></li>
+          <li><span>Pone lo difícil cuando tienes <b>más energía</b></span></li>
+          <li><span>Estima la <b>probabilidad</b> de cumplir cada plazo</span></li>
+          <li><span><b>Aprende</b> cuánto tardas de verdad y se reajusta si te atrasas</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Diseño: decisiones -->
+<section class="diapo" data-id="diseno" data-sec="3" data-titulo="Decisiones de diseño" data-pasos="4">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Diseño · decisiones clave</p>
+    <h1 style="--i:1">Cuatro decisiones definen cómo se comporta el solver</h1>
+    <div class="tarjetas" style="gap:.9vh; --i:2">
+      <div class="paso mini" data-activo="1"><span class="n">1</span><h3>Tiempo discreto</h3><p>32 franjas de 30 min; el solver usa solo enteros</p></div>
+      <div class="paso mini" data-activo="2"><span class="n">2</span><h3>Objetivo en dos etapas</h3><p>Primero qué entra; luego, a qué hora</p></div>
+      <div class="paso mini" data-activo="3"><span class="n">3</span><h3>Tope de 3 h seguidas</h3><p>Una restricción dura, no un deseo</p></div>
+      <div class="paso mini" data-activo="4"><span class="n">4</span><h3>Reglas, no cajas negras</h3><p>El solver decide y cada omisión trae su motivo</p></div>
+    </div>
+    <div class="apila" style="--i:3; margin-top:1.8vh">
+      <div data-solo="0"><p>Cada decisión nace de un problema que apareció al probar el modelo.</p></div>
+      <div data-solo="1"><p>CP-SAT solo acepta coeficientes enteros, y trabajar con franjas permite probar el óptimo. Los pesos se escalan ×100.</p></div>
+      <div data-solo="2"><p>Con un solo objetivo, en 28 de 120 días quedaba fuera una tarea que sí cabía. Separar las etapas hace que la <b>prioridad decida primero</b> y de forma estricta.</p></div>
+      <div data-solo="3"><p>Sin el tope, esos días llegaban a 11,7 h seguidas de trabajo. Con él, 3 h como máximo; el precio es incluir un 7 % menos de prioridad.</p></div>
+      <div data-solo="4"><p>Ningún modelo de lenguaje decide el horario: reglas explícitas, una solución comprobable y un motivo por cada tarea que queda fuera.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 · Pipeline -->
+<section class="diapo" data-id="pipeline" data-sec="3" data-titulo="Cómo funciona" data-pasos="5">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Diseño · la arquitectura</p>
+    <h1 style="--i:1">De una lista de tareas a un horario, en cinco pasos</h1>
+    <div class="tarjetas" style="gap:1vh">
+      <div class="paso" data-activo="1"><span class="n">1</span><h3>Validar</h3><p>DFS · orden topológico · poda · ¿tiene sentido el día?</p></div>
+      <div class="paso" data-activo="2"><span class="n">2</span><h3>¿Caben?</h3><p>Flujo máximo (Edmonds-Karp) · ¿hay horas para lo obligatorio?</p></div>
+      <div class="paso" data-activo="3"><span class="n">3</span><h3>Resolver</h3><p>CP-SAT en dos etapas · ¿qué entra y a qué hora?</p></div>
+      <div class="paso" data-activo="4"><span class="n">4</span><h3>Medir el riesgo</h3><p>Monte Carlo · ¿con qué probabilidad cumplo cada plazo?</p></div>
+      <div class="paso" data-activo="5"><span class="n">5</span><h3>Aprender y ajustar</h3><p>Mediana de duraciones reales · replanificar moviendo lo mínimo</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 8 · Paso 1: grafo -->
+<section class="diapo" data-id="grafo" data-sec="4" data-titulo="Paso 1: grafo" data-pasos="4">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Implementación · paso 1 · validar el día</p>
+    <h1 style="--i:1">Primero se comprueba que las dependencias tengan sentido</h1>
+    <div class="apila" style="--i:2">
+      <div data-solo="0"><p>Las dependencias forman un <b>grafo dirigido</b>: una flecha A → B significa «B necesita que A termine primero».</p><p>Cada tarea es un nodo; cada dependencia, una arista.</p></div>
+      <div data-solo="1"><p><b>DFS</b> recorre en profundidad y marca lo que está en el camino actual (<span style="color:#ffd166">amarillo</span>) y lo ya terminado (<span style="color:var(--ok)">verde</span>).</p><p>Si llega a un nodo amarillo, hay un ciclo. Aquí no lo hay. <span class="o">O(V + E)</span></p></div>
+      <div data-solo="2"><p><b>Orden topológico (Kahn):</b> se hace primero lo que no espera a nadie y se va restando a los que dependían de ello.</p><p>Da un orden válido para procesar las tareas. <span class="o">O(V + E)</span></p></div>
+      <div data-solo="3"><p><b>Ruta crítica:</b> el camino más largo del grafo. Son <b>7 h</b> como mínimo, sin importar cuánto tiempo libre haya.</p><p>Gráficos tiene <b>2 h de holgura</b>: puede atrasarse sin mover el final. <span class="o">O(V + E)</span></p></div>
+      <div data-solo="4"><p>Si alguien escribe una dependencia circular, ningún horario existe.</p><p>El DFS la encuentra y dice <b>cuáles tareas la forman</b>, en vez de un simple «no se pudo».</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 · Paso 1: poda -->
+<section class="diapo" data-id="dominios" data-sec="4" data-titulo="Paso 1: poda" data-pasos="2">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Implementación · paso 1 · validar el día</p>
+    <h1 style="--i:1">Después se tacha todo lo imposible, antes de buscar</h1>
+    <p style="--i:2"><b>Ejercicios de Redes</b> dura 1 h y debe terminar antes de las 16:00. ¿En qué franjas puede <b>empezar</b>?</p>
+    <div class="panel" style="--i:3">
+      <div class="gran"><span id="cuenta-dom">31</span><small>inicios posibles</small></div>
+      <div class="apila" style="margin-top:1vh">
+        <div data-solo="0"><p>Cualquier franja donde la tarea quepa dentro del día.</p></div>
+        <div data-solo="1"><p>Se quitan las que <b>chocan con las clases</b>.</p></div>
+        <div data-solo="2"><p>Se quitan las que <b>terminarían después del plazo</b>.</p></div>
+      </div>
+    </div>
+    <p style="--i:4; margin-top:1.6vh">La poda <b>nunca descarta un inicio</b> que aparezca en un plan válido. Y como el espacio de búsqueda es el producto de los dominios, achicarlos lo reduce de forma enorme.</p>
+  </div>
+</section>
+
+<!-- 10 · Paso 2: flujo -->
+<section class="diapo" data-id="flujo" data-sec="4" data-titulo="Paso 2: flujo máximo" data-pasos="4">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Implementación · paso 2 · ¿caben las obligatorias?</p>
+    <h1 style="--i:1">El flujo máximo dice si hay horas para todo, antes de resolver</h1>
+    <div class="apila" style="--i:2">
+      <div data-solo="0"><p>Un grafo: <b>fuente → tareas</b> (capacidad = duración) → <b>franjas permitidas</b> (1) → <b>sumidero</b> (1).</p><p>Ejemplo: A puede a las 8 o a las 9, B solo a las 9, C solo a las 8. Cada una necesita 1 franja.</p></div>
+      <div data-solo="1"><p><b>Vuelta 1.</b> BFS busca un camino con espacio libre: fuente → A → 8:00 → sumidero. A se sienta en las 8.</p></div>
+      <div data-solo="2"><p><b>Vuelta 2.</b> Fuente → B → 9:00 → sumidero. B se sienta en las 9.</p></div>
+      <div data-solo="3"><p><b>Vuelta 3.</b> C quiere las 8, ocupadas por A. ¿A puede moverse? Solo a las 9, ocupadas por B. ¿B puede moverse? No. <b>Ya no hay camino.</b></p></div>
+      <div data-solo="4"><p><b>Corte mínimo:</b> A, B y C necesitan 3 franjas y solo tienen 2 permitidas. <b>Falta 1</b>: el día es imposible y el sistema lo explica sin llamar al solver.</p></div>
+    </div>
+    <p style="--i:3; margin-top:1.6vh"><b>Edmonds-Karp</b> = Ford-Fulkerson con BFS. <span class="o">O(V·E²)</span> en general. Es una relajación: «no caben» es seguro; «caben» no garantiza que exista un plan.</p>
+  </div>
+</section>
+
+<!-- 11 · Paso 3: CP-SAT -->
+<section class="diapo" data-id="cpsat" data-sec="4" data-titulo="Paso 3: CP-SAT" data-pasos="4">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Implementación · paso 3 · resolver</p>
+    <h1 style="--i:1">CP-SAT decide en dos etapas: qué entra y a qué hora</h1>
+    <div class="apila" style="--i:2">
+      <div data-solo="0"><p>Tú describes las <b>reglas</b> y lo que quieres; el solver busca. Por cada tarea hay <b>incógnitas</b>: <code>presente</code> (¿entra?), <code>inicio</code> (¿cuándo?) y un interruptor <code>y[t]</code> por cada inicio posible.</p></div>
+      <div data-solo="1"><p>Los inicios posibles salen de la <b>poda</b>. Estudiar ADA solo puede empezar en 7 franjas (de 12:30 a 13:30 y de 18:30 a 20:00): el solver activa <b>exactamente una</b>.</p></div>
+      <div data-solo="2"><p><b>Etapa 1 — qué entra:</b> maximizar la prioridad incluida. Lectura (prioridad 2) queda fuera: incluirla rompería el tope de 3 h seguidas.</p></div>
+      <div data-solo="3"><p><b>Etapa 2 — a qué hora:</b> con esa prioridad fija, minimizar un costo que mezcla energía, empezar pronto, fatiga, descanso y margen ante el plazo. Lo exigente va donde hay más energía.</p></div>
+      <div data-solo="4"><p><b>Reglas duras:</b> nada se solapa, los plazos duros se cumplen, las dependencias se respetan y ninguna racha de trabajo pasa de <b>3 h</b> sin pausa. Penalizar no es prohibir.</p></div>
+    </div>
+    <div class="leyenda" style="--i:3">
+      <span><i style="background:var(--alta)"></i>energía alta</span>
+      <span><i style="background:var(--media)"></i>media</span>
+      <span><i style="background:var(--baja)"></i>baja</span>
+      <span><i style="background:var(--evento)"></i>clase fija</span>
+    </div>
+  </div>
+</section>
+
+<!-- 12 · Paso 4: Monte Carlo -->
+<section class="diapo" data-id="riesgo" data-sec="4" data-titulo="Paso 4: Monte Carlo" data-pasos="2">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Implementación · paso 4 · medir el riesgo</p>
+    <h1 style="--i:1">Monte Carlo vive el día muchas veces y cuenta cuántas cumple</h1>
+    <p style="--i:2">Cada tarea dura al azar <span class="formula">d · <span>f</span> · exp(<span>σ</span> · Z)</span></p>
+    <p style="--i:2; font-size:clamp(.78rem,.95vw,1rem)">d = lo que estimaste · f = 1,25 (sesgo inicial) · σ = 0,3 · Z = campana de Gauss. El retraso de una tarea <b>se arrastra</b> a las siguientes y las clases interrumpen.</p>
+    <div class="panel" style="--i:3">
+      <p style="margin:0 0 .8vh">Ejercicios de Redes, plazo 16:00, simulaciones calculadas aquí mismo:</p>
+      <div class="resultado">
+        <div><b id="r-n">100</b><span>simulaciones</span></div>
+        <div><b id="r-p" style="color:var(--ok)">85 %</b><span>cumple el plazo</span></div>
+        <div><b id="r-e" style="color:var(--aviso)">±5,0</b><span>error máximo (puntos)</span></div>
+      </div>
+    </div>
+    <p style="--i:4; margin-top:1.4vh">El error baja como <span class="o">0,5/√N</span>: para dividirlo a la mitad hacen falta 4 veces más simulaciones. Es <b>Monte Carlo</b>: tiempo fijo, respuesta aproximada.</p>
+  </div>
+</section>
+
+<!-- 13 · Paso 5: aprender y replanificar -->
+<section class="diapo" data-id="aprende" data-sec="4" data-titulo="Paso 5: aprender" data-pasos="2">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Implementación · paso 5 · aprender y ajustar</p>
+    <h1 style="--i:1">Aprende cuánto tardas de verdad y rehace lo mínimo cuando te atrasas</h1>
+    <div class="apila" style="--i:2">
+      <div data-solo="0">
+        <p><b>Factor</b> de una categoría = <b>mediana</b> de (real ÷ estimada), con al menos 3 registros.</p>
+        <table class="tabla-mini">
+          <tr><th>estimé</th><th>tardé</th><th>razón</th></tr>
+          <tr><td>4</td><td>6</td><td>1,50</td></tr>
+          <tr><td>4</td><td>5</td><td>1,25</td></tr>
+          <tr><td>4</td><td>8</td><td>2,00</td></tr>
+          <tr><td colspan="2">factor = mediana</td><td>1,50</td></tr>
+        </table>
+        <p style="margin:0">La mediana no se deja arrastrar por un día raro. Las tareas de esa categoría pasan a durar ×1,5.</p>
+      </div>
+      <div data-solo="1">
+        <p><b>Son las 13:00 y el almuerzo se alarga 30 minutos.</b> Pisa a Ejercicios de Redes.</p>
+        <p>Rehacer todo desde cero daría un horario distinto e inútil: ya organizaste tu tarde.</p>
+      </div>
+      <div data-solo="2">
+        <p><b>Replanificación estable:</b> lo ya empezado queda fijo y el orden de importancia es estricto: no perder obligatorias, no perder otras tareas, <b>mover pocas</b>, y al final el menor costo.</p>
+        <p style="margin:0">Se movieron 3 tareas y una dejó de caber (Ordenar el cuarto, prioridad 1). Estudiar ADA y Ejercicio ni se tocaron.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 14 · Algoritmos A -->
+<section class="diapo ancha" data-id="algoA" data-sec="4" data-titulo="Algoritmos: grafos y flujo">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Implementación · algoritmos del curso</p>
+    <h1 style="--i:1">Grafos y flujo: validan el día antes de resolverlo</h1>
+    <ul class="algos" style="--i:2">
+      <li data-nodo="dfs"><b><i class="cat" style="background:#4f8cff"></i>DFS</b><code>O(V + E)</code><span>Detecta ciclos de dependencias y dice cuál</span></li>
+      <li data-nodo="kahn"><b><i class="cat" style="background:#4f8cff"></i>Orden topológico</b><code>O(V + E)</code><span>Procesa cada tarea después de sus dependencias</span></li>
+      <li data-nodo="critica"><b><i class="cat" style="background:#4f8cff"></i>Ruta crítica</b><code>O(V + E)</code><span>Tiempo mínimo que imponen las dependencias</span></li>
+      <li data-nodo="bellman"><b><i class="cat" style="background:#4f8cff"></i>Bellman-Ford</b><code>O(V · E)</code><span>La misma ruta con pesos negados, para comparar</span></li>
+      <li data-nodo="edmonds"><b><i class="cat" style="background:#4fd1b0"></i>Edmonds-Karp</b><code>O(V · E²)</code><span>Flujo máximo con BFS: ¿caben las obligatorias?</span></li>
+      <li data-nodo="intervalos"><b><i class="cat" style="background:#b28dff"></i>Árbol de intervalos</b><code>O(n log n)</code><span>Huecos libres entre eventos fijos</span></li>
+      <li data-nodo="heap"><b><i class="cat" style="background:#b28dff"></i>Heap propio</b><code>O(log n)</code><span>Cola de prioridad del EDF, sin <code>heapq</code></span></li>
+    </ul>
+    <p style="--i:3; font-size:clamp(.78rem,.92vw,.98rem)">Pasa el cursor por una fila para verlo en el modelo 3D.</p>
+  </div>
+</section>
+
+<!-- 15 · Algoritmos B -->
+<section class="diapo ancha" data-id="algoB" data-sec="4" data-titulo="Algoritmos: búsqueda y probabilísticos">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Implementación · algoritmos del curso</p>
+    <h1 style="--i:1">Búsqueda, voraces y probabilísticos: resuelven y miden</h1>
+    <ul class="algos" style="--i:2">
+      <li data-nodo="edf"><b><i class="cat" style="background:#ff7a59"></i>EDF (voraz)</b><code>O((n+m) log n + n·T·d)</code><span>Respaldo rápido; no garantiza el óptimo</span></li>
+      <li data-nodo="backtracking"><b><i class="cat" style="background:#ff7a59"></i>Backtracking</b><code>O((T+1)ⁿ·(n+T))</code><span>Exacto, pero solo hasta unas 8 tareas</span></li>
+      <li data-nodo="bnb"><b><i class="cat" style="background:#ff7a59"></i>Ramificación y poda</b><code>exponencial, con cota</code><span>Mismo óptimo con muchos menos nodos</span></li>
+      <li data-nodo="lasvegas"><b><i class="cat" style="background:#ffd166"></i>Las Vegas</b><code>tiempo aleatorio</code><span>Backtracking aleatorio con reinicios: la respuesta siempre es exacta</span></li>
+      <li data-nodo="mochila"><b><i class="cat" style="background:#ff7a59"></i>Mochila (PD)</b><code>O(n · C)</code><span>Elige tareas opcionales por prioridad y capacidad</span></li>
+      <li data-nodo="firstfit"><b><i class="cat" style="background:#ff7a59"></i>First Fit Decreasing</b><code>O(n² + E + B·D)</code><span>Línea base para repartir bloques por días</span></li>
+      <li data-nodo="montecarlo"><b><i class="cat" style="background:#ffd166"></i>Monte Carlo</b><code>O(N · n · (k+1))</code><span>Probabilidad de cumplir plazos: tiempo fijo, respuesta aproximada</span></li>
+    </ul>
+    <div class="aviso-caja ok-caja" style="--i:3"><p style="margin:0"><b>La poda sí importa:</b> con 5 tareas, la mediana de nodos explorados baja de <b>181 972</b> a <b>815</b>.</p></div>
+  </div>
+</section>
+
+<!-- Validación -->
+<section class="diapo" data-id="validacion" data-sec="5" data-titulo="Validación" data-pasos="2">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Validación y análisis crítico · validación</p>
+    <h1 style="--i:1">¿Es correcto, y es mejor que lo simple?</h1>
+    <div class="apila" style="--i:2">
+      <div data-solo="0">
+        <ul class="lista visto">
+          <li><span><b>3 839 pruebas</b> automáticas pasan</span></li>
+          <li><span>Cada algoritmo, contra una <b>referencia independiente</b>: heap contra <code>sorted()</code>, mochila contra fuerza bruta, Bellman-Ford contra el orden topológico</span></li>
+          <li><span>Backtracking, ramificación y poda y Las Vegas dan el <b>mismo óptimo</b> que CP-SAT</span></li>
+          <li><span>CP-SAT probó el óptimo en <b>120 de 120</b> instancias</span></li>
+        </ul>
+      </div>
+      <div data-solo="1">
+        <p><b>CP-SAT frente a EDF</b> (el voraz). EDF tarda milisegundos, pero solo igualó a CP-SAT en 5 de 30 días de 5 tareas y en ninguno de los de 10, 15 y 20.</p>
+        <p>La pérdida de prioridad es significativa en los cuatro tamaños (Wilcoxon con corrección de Holm, p &lt; 0,01).</p>
+      </div>
+      <div data-solo="2">
+        <p><b>Flujo máximo.</b> De 117 días sin plan que pasan la validación, detecta <b>69 (59 %)</b>, en 0,4 ms frente a 10,6 ms de CP-SAT.</p>
+        <p>Su ganancia real no es el tiempo: es la <b>explicación</b>, qué tareas compiten y cuántas franjas faltan.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Análisis crítico -->
+<section class="diapo" data-id="critico" data-sec="5" data-titulo="Análisis crítico" data-pasos="2">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Validación y análisis crítico · análisis crítico</p>
+    <h1 style="--i:1">Lo que se sostiene, y lo que no</h1>
+    <div class="apila" style="--i:2">
+      <div data-solo="0">
+        <p>Tres componentes propios, medidos con <b>960 resoluciones</b> y pruebas pareadas.</p>
+        <p>Solo el <b>margen</b> ante el plazo mostró el efecto esperado: +9,2 puntos de probabilidad (p &lt; 0,001). La energía no cambia los plazos.</p>
+      </div>
+      <div data-solo="1">
+        <div class="aviso-caja mal-caja"><p style="margin:0"><b>Corregir duraciones baja los plazos cumplidos</b>, de 62,5 % a 56,5 %: programa menos tareas.</p></div>
+        <p style="margin-top:1vh">Pero el plan es <b>más creíble</b>: de lo que programa, se cumple el 85 % en vez del 74 %. La frase «aprende tus duraciones y cumples más plazos» no está respaldada.</p>
+      </div>
+      <div data-solo="2">
+        <p><b>Límites.</b> Todo es sintético; E(t) es una curva supuesta; la simulación no adelanta tareas.</p>
+        <p>El ajuste de energía sube de 82 % a 86 %, pero con la misma curva que el solver optimiza. Falta probar con <b>personas reales</b>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Aplicación: un día real -->
+<section class="diapo" data-id="resultado" data-sec="6" data-titulo="Un día real">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Aplicación práctica · un día real</p>
+    <h1 style="--i:1">Cada tarea sale con su hora y su probabilidad de cumplirse</h1>
+    <p style="--i:2">Día de ejemplo: 10 tareas y 3 clases. El plan es <b>óptimo</b> y explica sus decisiones.</p>
+    <div class="aviso-caja" style="--i:3; margin-bottom:1.2vh"><p style="margin:0"><b>Ejercicios de Redes: 85 %.</b> Debe terminar antes de las 16:00; 15 de cada 100 días no llega.</p></div>
+    <div class="aviso-caja mal-caja" style="--i:4"><p style="margin:0"><b>Lectura quedó fuera:</b> sumarla pasaría el tope de 3 h de trabajo seguido, y el sistema lo dice.</p></div>
+    <div class="leyenda" style="--i:5">
+      <span><i style="background:var(--alta)"></i>energía alta</span>
+      <span><i style="background:var(--media)"></i>media</span>
+      <span><i style="background:var(--baja)"></i>baja</span>
+      <span><i style="background:var(--evento)"></i>clase fija</span>
+    </div>
+  </div>
+</section>
+
+<!-- Aplicación e innovación -->
+<section class="diapo" data-id="aplicacion" data-sec="6" data-titulo="Aplicación e innovación" data-pasos="1">
+  <div class="col esc">
+    <p class="kicker" style="--i:0">Aplicación práctica e innovación</p>
+    <h1 style="--i:1">Usable hoy, y con ideas propias</h1>
+    <div class="apila" style="--i:2">
+      <div data-solo="0">
+        <p><b>Aplicación:</b> una herramienta que se puede usar a diario.</p>
+        <ul class="lista">
+          <li><span><b>Interfaz en Streamlit</b>: el día como línea de tiempo, con el riesgo de cada tarea</span></li>
+          <li><span><b>Base local</b>: tareas frecuentes, eventos fijos e historial</span></li>
+          <li><span><b>Semana y mes</b>: CP-SAT reparte bloques por día, y cada día se resuelve con su hora</span></li>
+          <li><span><b>Calendario</b>: exporta e importa archivos .ics, sin depender de una API</span></li>
+        </ul>
+      </div>
+      <div data-solo="1">
+        <p><b>Innovación:</b> lo que la distingue de una agenda.</p>
+        <ul class="lista">
+          <li><span><b>Explica</b> por qué un día no cabe, con el corte mínimo del flujo</span></li>
+          <li><span><b>Margen ante el plazo</b>, calculado con la misma distribución que la simulación</span></li>
+          <li><span><b>Descanso</b> y tope de 3 h dentro del modelo</span></li>
+          <li><span><b>Aprende</b> tus duraciones y replanifica moviendo lo mínimo</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Conclusiones -->
+<section class="diapo centro" data-id="conclusiones" data-sec="7" data-titulo="Conclusiones" data-pasos="1" data-centro="1">
+  <div class="col vidrio esc" style="width:min(78vw,1100px)">
+    <p class="kicker" style="--i:0">Conclusiones</p>
+    <h1 style="--i:1">Del caos al plan, con el riesgo a la vista</h1>
+    <div class="dos" style="--i:2">
+      <div>
+        <h3>Lo que se logró</h3>
+        <ul class="lista visto">
+          <li><span>CP-SAT en dos etapas halla el plan <b>óptimo</b> de días de hasta 20 tareas en cerca de 1 s y supera con claridad al voraz</span></li>
+          <li><span>Los algoritmos del curso sirvieron para <b>validar, explicar y medir</b>; el flujo máximo vale por su explicación</span></li>
+          <li><span>Solo el <b>margen</b> mostró el efecto esperado sobre los plazos</span></li>
+          <li><span>Implementar un algoritmo y <b>medirlo</b> son dos trabajos distintos</span></li>
+        </ul>
+      </div>
+      <div data-desde="1">
+        <h3>Lo que sigue</h3>
+        <ul class="lista">
+          <li><span><b>Probar con personas</b>: duraciones, cumplimiento y energía reales</span></li>
+          <li><span>Una simulación que <b>adelante tareas</b> si la anterior termina antes</span></li>
+          <li><span>Usar el factor aprendido <b>solo para avisar</b> del riesgo, sin alargar el plan</span></li>
+        </ul>
+        <p class="sub" style="margin-top:2.4vh"><b>¿Preguntas?</b></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<aside id="codigo" aria-label="Código del proyecto">
+  <div class="c-cab"><span id="c-archivo"></span><span id="c-func"></span><button id="c-cerrar" aria-label="Cerrar código">✕</button></div>
+  <div class="c-fila" id="c-vistas"></div>
+  <div id="c-nota"></div>
+  <pre id="c-codigo"></pre>
+  <div id="c-vivo"></div>
+  <div class="c-fila" id="c-pasos"></div>
+  <div id="c-pista"></div>
+</aside>
+
+<footer id="barra">
+  <div id="progreso"><i></i></div>
+  <button id="btn-ant" aria-label="Anterior">‹</button>
+  <div id="puntos"></div>
+  <span id="contador"></span>
+  <button id="btn-sig" aria-label="Siguiente">›</button><button id="btn-juego" title="Juego (C)" aria-label="Juego">C</button>
+</footer>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+/* =====================================================================
+   Utilidades
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const suave = x => x * x * (3 - 2 * x);
+const amort = (dt, v = 4) => 1 - Math.exp(-dt * v);
+const coma = s => String(s).replace('.', ',');
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* =====================================================================
+   Navegación entre diapositivas y pasos
+   ===================================================================== */
+const diapos = $$('.diapo');
+const estado = { i: -1, paso: 0, cantidad: 6, hover: null, ultima: null };
+const pasosDe = i => +(diapos[i].dataset.pasos || 0);
+
+function aplicarPaso() {
+  const d = diapos[estado.i];
+  $$('[data-desde]', d).forEach(e => e.classList.toggle('on', estado.paso >= +e.dataset.desde));
+  $$('[data-solo]', d).forEach(e => e.classList.toggle('on', estado.paso === +e.dataset.solo));
+  $$('[data-activo]', d).forEach(e => {
+    const k = +e.dataset.activo;
+    e.classList.toggle('on', estado.paso === k);
+    e.classList.toggle('hecho', estado.paso > k);
+  });
+}
+
+function emitir(cambio) {
+  const detalle = { id: diapos[estado.i].dataset.id, paso: estado.paso, cambio: !!cambio };
+  estado.ultima = detalle;
+  actualizarTextosVivos(detalle);
+  document.dispatchEvent(new CustomEvent('vista', { detail: detalle }));
+  renderCodigo();
+}
+
+const cod = { abierto: false, clave: null, vistaManual: null, sel: {} };
+
+function ir(i, paso = 0) {
+  i = clamp(i, 0, diapos.length - 1);
+  const cambio = i !== estado.i;
+  if (cambio) { estado.sel = null; cod.vistaManual = null; }
+  estado.i = i;
+  estado.paso = clamp(paso, 0, pasosDe(i));
+  diapos.forEach((d, k) => d.classList.toggle('activa', k === i));
+  document.body.classList.toggle('centrado', diapos[i].dataset.centro === '1');
+  aplicarPaso();
+  actualizarBarra();
+  actualizarSecciones();
+  try { history.replaceState(null, '', '#' + (i + 1)); } catch (e) { /* abierto desde archivo */ }
+  emitir(cambio);
+}
+const siguiente = () => (estado.paso < pasosDe(estado.i) ? ir(estado.i, estado.paso + 1) : ir(estado.i + 1));
+const anterior = () => {
+  if (estado.paso > 0) ir(estado.i, estado.paso - 1);
+  else if (estado.i > 0) ir(estado.i - 1, pasosDe(estado.i - 1));
+};
+
+const barraPuntos = $('#puntos');
+diapos.forEach((d, k) => {
+  const b = document.createElement('button');
+  b.title = `${k + 1}. ${d.dataset.titulo}`;
+  b.addEventListener('click', () => ir(k));
+  barraPuntos.appendChild(b);
+});
+function actualizarBarra() {
+  $$('button', barraPuntos).forEach((b, k) => {
+    b.classList.toggle('activa', k === estado.i);
+    b.classList.toggle('vista', k < estado.i);
+  });
+  const total = pasosDe(estado.i);
+  $('#contador').textContent = `${estado.i + 1} / ${diapos.length}` + (total ? ` · paso ${estado.paso}/${total}` : '');
+  $('#progreso i').style.width = ((estado.i + (total ? estado.paso / (total + 1) : 0)) / (diapos.length - 1)) * 100 + '%';
+}
+
+/* Barra de secciones: los siete criterios de la rúbrica */
+const SECCIONES = ['Problema', 'Objetivos', 'Diseño', 'Implementación del algoritmo', 'Validación y análisis crítico', 'Aplicación práctica e innovación', 'Conclusiones'];
+const botonesSec = SECCIONES.map((nombre, k) => {
+  const b = document.createElement('button');
+  b.textContent = nombre;
+  b.addEventListener('click', () => ir(diapos.findIndex(d => +d.dataset.sec === k + 1)));
+  $('#secciones').appendChild(b);
+  return b;
+});
+function actualizarSecciones() {
+  const s = +diapos[estado.i].dataset.sec || 0;
+  document.body.classList.toggle('sin-sec', s === 0);
+  botonesSec.forEach((b, k) => { b.classList.toggle('activa', k + 1 === s); b.classList.toggle('vista', k + 1 < s); });
+}
+
+$('#btn-sig').addEventListener('click', siguiente);
+
+/* C salta entre las diapositivas y el juego. La otra pagina queda encima, en un marco:
+   asi ninguna de las dos pierde donde estaba. */
+const DENTRO = location.search.includes('dentro');
+let otra = null;
+function pausarPagina(si) { window.__tapado = si; }
+function cambiarPagina() {
+  if (DENTRO) { parent.postMessage({ cambiar: true }, '*'); return; }
+  if (!otra) {
+    otra = document.createElement('iframe'); otra.id = 'otra'; otra.allow = 'fullscreen'; otra.src = 'juego.html?dentro';
+    otra.addEventListener('load', () => { if (otra.classList.contains('ver')) otra.contentWindow.focus(); });
+    document.body.append(otra);
+  }
+  const ver = otra.classList.toggle('ver'); pausarPagina(ver);
+  otra.contentWindow.postMessage({ tapado: !ver }, '*');
+  if (ver) otra.contentWindow.focus(); else { otra.blur(); window.focus(); }
+}
+addEventListener('message', e => {
+  if (otra && e.source === otra.contentWindow && e.data && e.data.cambiar) cambiarPagina();
+  else if (DENTRO && e.source === parent && e.data && 'tapado' in e.data) pausarPagina(e.data.tapado);
+});
+$('#btn-juego').addEventListener('click', e => { e.currentTarget.blur(); cambiarPagina(); });
+
+$('#btn-ant').addEventListener('click', anterior);
+addEventListener('keydown', e => {
+  if (e.target && e.target.tagName === 'INPUT') return;
+  if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); siguiente(); }
+  else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); anterior(); }
+  else if (e.key === 'Home') ir(0);
+  else if (e.key === 'End') ir(diapos.length - 1);
+  else if ((e.key === 'c' || e.key === 'C') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (!e.repeat) cambiarPagina(); }
+  else if (e.key === 'm' || e.key === 'M') alternarCodigo();
+  else if (e.key === 'Escape' && cod.abierto) alternarCodigo(false);
+  else if (e.key === 'f' || e.key === 'F') {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.();
+  }
+});
+let toqueX = null;
+addEventListener('touchstart', e => { toqueX = e.touches[0].clientX; }, { passive: true });
+addEventListener('touchend', e => {
+  if (toqueX === null) return;
+  const dx = e.changedTouches[0].clientX - toqueX;
+  if (Math.abs(dx) > 60) (dx < 0 ? siguiente : anterior)();
+  toqueX = null;
+}, { passive: true });
+
+$$('[data-nodo]').forEach(li => {
+  li.addEventListener('mouseenter', () => { estado.hover = li.dataset.nodo; });
+  li.addEventListener('mouseleave', () => { estado.hover = null; });
+  li.addEventListener('click', () => { cod.sel[diapos[estado.i].dataset.id] = li.dataset.nodo; estado.sel = li.dataset.nodo; alternarCodigo(true); });
+});
+
+/* =====================================================================
+   Panel de código: extractos reales del proyecto
+   Las marcas «§n» al final de una línea la ligan al paso n de la simulación:
+   esa línea se ilumina cuando la animación está en ese paso, y al hacer clic
+   en ella la simulación salta a ese paso.
+   ===================================================================== */
+const SN = {
+  grafo: { titulo: 'Grafo', archivo: 'planificador/validacion.py', func: '_sucesoras', nota: 'Lista de adyacencia: de cada tarea, las que dependen de ella.', codigo: `
+def _sucesoras(tareas):
+    sucesoras = {tarea.id: [] for tarea in tareas}  §0
+    for tarea in tareas:
+        for dependencia in dict.fromkeys(tarea.depende_de):
+            if dependencia not in sucesoras:
+                raise ErrorDependencias(f"'{tarea.id}' depende de '{dependencia}', que no existe")
+            sucesoras[dependencia].append(tarea.id)  §0
+    return sucesoras
+` },
+  dfs: { titulo: 'DFS', archivo: 'planificador/validacion.py', func: 'detectar_ciclo', nota: 'Recorre en profundidad con una pila explícita. Si el vecino ya está en el camino actual, hay un ciclo. O(V + E).', codigo: `
+def detectar_ciclo(tareas):
+    sucesoras = _sucesoras(tareas)
+    terminadas = set()  §1
+    for raiz in sucesoras:
+        if raiz in terminadas:
+            continue
+        camino = [raiz]  §1
+        en_camino = {raiz}  §1
+        pendientes = [iter(sucesoras[raiz])]
+        while camino:
+            siguiente = next(pendientes[-1], None)
+            if siguiente is None:
+                pendientes.pop()
+                nodo = camino.pop()
+                en_camino.remove(nodo)
+                terminadas.add(nodo)  §1
+            elif siguiente in en_camino:
+                return camino[camino.index(siguiente):] + [siguiente]  §4
+            elif siguiente not in terminadas:
+                camino.append(siguiente)  §1
+                en_camino.add(siguiente)  §1
+                pendientes.append(iter(sucesoras[siguiente]))
+    return None  §1
+` },
+  kahn: { titulo: 'Orden topológico', archivo: 'planificador/validacion.py', func: 'orden_topologico', nota: 'Saca siempre un nodo sin dependencias pendientes. Si quedan nodos sin ordenar, hay un ciclo. O(V + E).', codigo: `
+def orden_topologico(tareas):
+    sucesoras = _sucesoras(tareas)
+    grado = Counter(j for lista in sucesoras.values() for j in lista)  §2
+    cola = deque(i for i in sucesoras if grado[i] == 0)  §2
+    orden = []
+    while cola:
+        actual = cola.popleft()  §2
+        orden.append(actual)  §2
+        for j in sucesoras[actual]:
+            grado[j] -= 1  §2
+            if grado[j] == 0:  §2
+                cola.append(j)  §2
+    if len(orden) != len(sucesoras):
+        raise ErrorDependencias("Hay dependencias circulares")
+    return orden
+` },
+  critica: { titulo: 'Ruta crítica', archivo: 'planificador/validacion.py', func: 'calcular_ruta_critica', nota: 'Recorre en orden topológico y toma el fin más tardío de las dependencias. O(V + E).', codigo: `
+def calcular_ruta_critica(tareas):
+    por_id = {tarea.id: tarea for tarea in tareas}
+    inicio = {}
+    previa = {}
+    for i in orden_topologico(tareas):  §3
+        inicio[i], previa[i] = 0, None
+        for d in por_id[i].depende_de:
+            fin_dependencia = inicio[d] + por_id[d].duracion  §3
+            if fin_dependencia > inicio[i]:
+                inicio[i], previa[i] = fin_dependencia, d  §3
+    ultima = max(inicio, key=lambda i: inicio[i] + por_id[i].duracion)
+    longitud = inicio[ultima] + por_id[ultima].duracion  §3
+    camino = []
+    actual = ultima
+    while actual is not None:
+        camino.append(actual)
+        actual = previa[actual]
+    return RutaCritica(inicio, camino[::-1], longitud)
+` },
+  bellman: { titulo: 'Bellman-Ford', archivo: 'planificador/algoritmos_curso/bellman_ford.py', func: 'ruta_critica_bellman_ford', nota: 'La misma ruta crítica con pesos negados: relaja todos los arcos V veces; si aún mejora, hay un ciclo. O(V·E).', codigo: `
+def ruta_critica_bellman_ford(tareas):
+    por_id = {t.id: t for t in tareas}
+    arcos = []
+    for t in tareas:
+        for d in dict.fromkeys(t.depende_de):
+            arcos.append((d, t.id, -por_id[d].duracion))  # peso negado
+
+    distancia = {i: 0 for i in por_id}
+    previa = {i: None for i in por_id}
+    for _ in range(len(por_id) + 1):  # V pasadas bastan
+        hubo_cambios = False
+        for u, v, peso in arcos:
+            if distancia[u] + peso < distancia[v]:  # relajar el arco
+                distancia[v] = distancia[u] + peso
+                previa[v] = u
+                hubo_cambios = True
+        if not hubo_cambios:
+            break
+    else:
+        raise ErrorDependencias("Hay dependencias circulares")
+
+    inicio = {i: -d for i, d in distancia.items()}
+` },
+  poda: { titulo: 'Poda', archivo: 'planificador/validacion.py', func: '_inicios_propios', nota: 'Cada filtro tacha inicios imposibles. Nunca descarta uno que aparezca en un plan válido.', codigo: `
+def _inicios_propios(tarea, eventos, configuracion):
+    d = tarea.duracion
+    num_franjas = configuracion.num_franjas
+    inicios = list(range(num_franjas - d + 1))  §0
+
+    if tarea.ventanas is not None:
+        inicios = [s for s in inicios if any(a <= s and s + d <= b for a, b in tarea.ventanas)]
+
+    inicios = [s for s in inicios if all(s + d <= e.inicio or s >= e.fin for e in eventos)]  §1
+
+    if tarea.plazo_duro and tarea.plazo is not None:
+        inicios = [s for s in inicios if s + d <= tarea.plazo]  §2
+    return inicios, None
+` },
+  cupos: { titulo: 'Grafo de cupos', archivo: 'planificador/algoritmos_curso/flujo_maximo.py', func: 'comprobar_factibilidad', nota: 'Fuente → tarea (capacidad = duración) → franja permitida (1) → sumidero (1).', codigo: `
+capacidades = {_FUENTE: {}}
+demanda = 0
+for tarea in tareas:
+    if tarea.id not in validacion.obligatorias:
+        continue
+    demanda += tarea.duracion
+    nodo = ("tarea", tarea.id)
+    capacidades[_FUENTE][nodo] = tarea.duracion  §0
+    permitidas = {f for s in validacion.dominios[tarea.id] for f in range(s, s + tarea.duracion)}
+    capacidades[nodo] = {("franja", f): 1 for f in sorted(permitidas)}  §0
+    for f in permitidas:
+        capacidades[("franja", f)] = {_SUMIDERO: 1}  §0
+flujo, lado_fuente = corte_minimo(capacidades, _FUENTE, _SUMIDERO)
+` },
+  edmonds: { titulo: 'Edmonds-Karp', archivo: 'planificador/algoritmos_curso/flujo_maximo.py', func: '_camino_bfs y _edmonds_karp', nota: 'Ford-Fulkerson con BFS: siempre el camino con menos arcos. Aquí, O(T·E).', codigo: `
+def _camino_bfs(residual, fuente, sumidero):
+    padre = {fuente: fuente}
+    cola = deque([fuente])
+    while cola:
+        u = cola.popleft()
+        for v, capacidad in residual[u].items():
+            if capacidad > 0 and v not in padre:  §1,2,3
+                padre[v] = u
+                if v == sumidero:
+                    return padre
+                cola.append(v)
+    return None  §3
+
+
+def _edmonds_karp(capacidades, fuente, sumidero):
+    # ... arma el grafo residual, con un arco de retroceso por cada arco ...
+    total = 0
+    while (padre := _camino_bfs(residual, fuente, sumidero)) is not None:  §1,2,3
+        camino = []
+        v = sumidero
+        while v != fuente:
+            camino.append((padre[v], v))  §1,2
+            v = padre[v]
+        cuello = min(residual[u][v] for u, v in camino)  §1,2
+        for u, v in camino:
+            residual[u][v] -= cuello  §1,2
+            residual[v][u] += cuello  # arco de retroceso  §1,2
+        total += cuello  §1,2
+    return total, residual
+` },
+  corte: { titulo: 'Corte mínimo', archivo: 'planificador/algoritmos_curso/flujo_maximo.py', func: 'corte_minimo', nota: 'Al terminar, los nodos alcanzables desde la fuente en el residual son el cuello de botella.', codigo: `
+def corte_minimo(capacidades, fuente, sumidero):
+    total, residual = _edmonds_karp(capacidades, fuente, sumidero)
+    alcanzables = {fuente}
+    cola = deque([fuente])
+    while cola:
+        for v, capacidad in residual[cola.popleft()].items():
+            if capacidad > 0 and v not in alcanzables:  §4
+                alcanzables.add(v)  §4
+                cola.append(v)
+    return total, alcanzables
+
+# en comprobar_factibilidad:
+if flujo == demanda:  §4
+    return ResultadoFlujo(flujo, demanda)
+cuello = tuple(t.id for t in tareas if ("tarea", t.id) in lado_fuente)  §4
+` },
+  intervalos: { titulo: 'Árbol de intervalos', archivo: 'planificador/estructuras/arbol_intervalos.py', func: '_construir y _buscar', nota: 'Árbol balanceado; cada nodo guarda el mayor fin de su subárbol y así descarta ramas enteras. Construir: O(n log n).', codigo: `
+def _construir(ordenados, desde, hasta):
+    if desde >= hasta:
+        return None
+    medio = (desde + hasta) // 2
+    izquierdo = _construir(ordenados, desde, medio)
+    derecho = _construir(ordenados, medio + 1, hasta)
+    intervalo = ordenados[medio]
+    max_fin = max([intervalo[1], *(h.max_fin for h in (izquierdo, derecho) if h)])
+    return _Nodo(intervalo, max_fin, izquierdo, derecho)
+
+def _buscar(self, nodo, inicio, fin, hallados):
+    if nodo is None or nodo.max_fin <= inicio:  # todo el subárbol termina antes
+        return
+    self._buscar(nodo.izquierdo, inicio, fin, hallados)
+    a, b = nodo.intervalo
+    if a >= fin:  # este y los de la derecha empiezan después
+        return
+    if b > inicio:
+        hallados.append(nodo.intervalo)
+    self._buscar(nodo.derecho, inicio, fin, hallados)
+` },
+  heap: { titulo: 'Heap', archivo: 'planificador/estructuras/heap.py', func: 'MinHeap', nota: 'Min-heap en un arreglo: los hijos de i están en 2i+1 y 2i+2. Insertar y extraer: O(log n).', codigo: `
+def insertar(self, elemento):
+    self._datos.append(elemento)
+    self._flotar(len(self._datos) - 1)
+
+def extraer_minimo(self):
+    menor = self.minimo()
+    ultimo = self._datos.pop()
+    if self._datos:
+        self._datos[0] = ultimo
+        self._hundir(0)
+    return menor
+
+def _flotar(self, i):
+    datos = self._datos
+    while i > 0:
+        padre = (i - 1) // 2
+        if not datos[i] < datos[padre]:
+            return
+        datos[i], datos[padre] = datos[padre], datos[i]
+        i = padre
+
+def _hundir(self, i):
+    datos = self._datos
+    n = len(datos)
+    while True:
+        menor = i
+        for hijo in (2 * i + 1, 2 * i + 2):
+            if hijo < n and datos[hijo] < datos[menor]:
+                menor = hijo
+        if menor == i:
+            return
+        datos[i], datos[menor] = datos[menor], datos[i]
+        i = menor
+` },
+  edf: { titulo: 'EDF', archivo: 'planificador/solver_edf.py', func: '_asignar', nota: 'Voraz: siempre la tarea lista con el plazo más cercano, en el primer inicio libre. Es rápido, pero no garantiza el óptimo.', codigo: `
+listas = MinHeap(claves[i] for i in faltan if faltan[i] == 0)
+ocupada = [False] * num_franjas
+inicios = {}
+while listas:
+    tarea = por_id[listas.extraer_minimo()[-1]]  # la de plazo más cercano
+    if all(d in inicios for d in tarea.depende_de):
+        minimo = max((inicios[d] + por_id[d].duracion for d in tarea.depende_de), default=0)
+        for s in validacion.dominios[tarea.id]:
+            if s < minimo or any(ocupada[s : s + tarea.duracion]):
+                continue
+            # ... aquí se revisa también el tope de 3 h seguidas ...
+            inicios[tarea.id] = s
+            ocupada[s : s + tarea.duracion] = [True] * tarea.duracion
+            break
+    for j in sucesoras[tarea.id]:
+        faltan[j] -= 1
+        if faltan[j] == 0:
+            listas.insertar(claves[j])
+` },
+  backtracking: { titulo: 'Backtracking', archivo: 'planificador/algoritmos_curso/backtracking.py', func: 'Busqueda.explorar', nota: 'Prueba un inicio por tarea y retrocede si choca. Es exacto, pero crece como (T+1)ⁿ en el peor caso.', codigo: `
+def explorar(self, nivel=0, costo=0):
+    self.nodos += 1
+    if nivel == len(self.orden):
+        clave = (self.prioridad_omitida(), costo + self.costo_acoplado())
+        if self.mejor_clave is None or clave < self.mejor_clave:
+            self.mejor_clave, self.mejor_inicios = clave, dict(self.inicios)
+        return
+    if self.podar(nivel, costo):  # el backtracking simple nunca poda
+        return
+
+    tarea = self.orden[nivel]
+    for inicio in self.opciones(tarea):
+        if inicio is None:
+            if self.puede_omitir(tarea):
+                self.omitidas.add(tarea.id)
+                self.explorar(nivel + 1, costo + self.omision[tarea.id])
+                self.omitidas.remove(tarea.id)
+        elif self.puede_ubicar(tarea, inicio):
+            franjas = range(inicio, inicio + tarea.duracion)
+            self.inicios[tarea.id] = inicio
+            self.ocupadas.update(franjas)
+            self.explorar(nivel + 1, costo + self.costos[tarea.id][inicio])
+            self.ocupadas.difference_update(franjas)  # retroceder
+            del self.inicios[tarea.id]
+` },
+  bnb: { titulo: 'Ramificación y poda', archivo: 'planificador/algoritmos_curso/branch_and_bound.py', func: 'BusquedaConPoda.podar', nota: 'El mismo árbol, pero corta la rama si ni en el mejor caso supera la mejor solución encontrada.', codigo: `
+def podar(self, nivel, costo):
+    omitida = self.prioridad_omitida()
+    cota_libre = 0      # cada pendiente elige su opción más barata
+    cota_colocando = 0  # cada pendiente que cabe, se coloca
+    for tarea in self.orden[nivel:]:
+        colocaciones = [c for s, c in self.costos[tarea.id].items() if self.puede_ubicar(tarea, s)]
+        omision = [self.omision[tarea.id]] if self.puede_omitir(tarea) else []
+        if not colocaciones and not omision:
+            return True  # callejón sin salida
+        cota_libre += min(colocaciones + omision)
+        cota_colocando += min(colocaciones or omision)
+        # ...
+    if self.mejor_clave is None:
+        return False
+
+    mejor_omitida, mejor_costo = self.mejor_clave
+    minima = omitida + self.prioridad_que_no_entra(caben)
+    if minima != mejor_omitida:
+        return minima > mejor_omitida
+    cota = cota_colocando if omitida == mejor_omitida else cota_libre
+    return costo + self.costo_acoplado() + cota >= mejor_costo  # no puede mejorar
+` },
+  lasvegas: { titulo: 'Las Vegas', archivo: 'planificador/algoritmos_curso/las_vegas.py', func: 'resolver_las_vegas', nota: 'Orden aleatorio y reinicios con un límite de nodos que crece. La respuesta siempre es válida; lo aleatorio es el tiempo.', codigo: `
+def ordenar_tareas(self):
+    return self.azar.sample(self.tareas, len(self.tareas))
+
+def opciones(self, tarea):
+    todas = [*self.validacion.dominios[tarea.id], None]
+    self.azar.shuffle(todas)
+    return todas
+
+# en resolver_las_vegas:
+presupuesto = limite_inicial
+reinicios = 0
+while True:
+    busqueda.limite = busqueda.nodos + presupuesto
+    try:
+        busqueda.explorar()
+        return busqueda.resultado(completa=True, reinicios=reinicios)
+    except LimiteNodos:
+        pass
+    reinicios += 1
+    presupuesto = max(presupuesto + 1, int(presupuesto * factor))
+    busqueda.reiniciar_rama()
+    busqueda.orden = busqueda.ordenar_tareas()
+` },
+  mochila: { titulo: 'Mochila (PD)', archivo: 'planificador/algoritmos_curso/mochila.py', func: 'mochila', nota: 'mejor[i][c] = máximo valor con los primeros i objetos y capacidad c. O(n·C).', codigo: `
+def mochila(pesos, valores, capacidad):
+    mejor = [[0] * (capacidad + 1)]
+    for peso, valor in zip(pesos, valores):
+        anterior = mejor[-1]
+        mejor.append(
+            [
+                max(anterior[c], anterior[c - peso] + valor) if c >= peso else anterior[c]
+                for c in range(capacidad + 1)
+            ]
+        )
+
+    elegidos = []
+    c = capacidad
+    for i in range(len(pesos), 0, -1):
+        if mejor[i][c] != mejor[i - 1][c]:  # el objeto i-1 está en la solución
+            elegidos.append(i - 1)
+            c -= pesos[i - 1]
+    return mejor[-1][capacidad], elegidos[::-1]
+` },
+  firstfit: { titulo: 'First Fit Decreasing', archivo: 'planificador/algoritmos_curso/first_fit.py', func: 'resolver_first_fit', nota: 'Los bloques más grandes primero, cada uno en el primer día con cupo. Es la línea base contra CP-SAT.', codigo: `
+tarea = min(listas, key=lambda t: (-sum(t.bloques), t.id))  # la más grande primero
+pendientes.remove(tarea)
+desde = max((ultimo[d] + 1 for d in previas), default=0)
+intento = list(libres)
+elegidos = []
+for bloque in tarea.bloques:
+    sitio = next(
+        (
+            i
+            for i in range(desde, len(dias))
+            if intento[i] >= bloque  # el primer día donde cabe
+            and (tarea.id, dias[i].fecha) not in prohibidos
+        ),
+        None,
+    )
+    if sitio is None:
+        break
+    intento[sitio] -= bloque
+    elegidos.append(sitio)
+    desde = sitio  # el bloque siguiente no puede ir antes
+` },
+  montecarlo: { titulo: 'Monte Carlo', archivo: 'planificador/riesgo.py', func: 'simular_riesgo', nota: 'N simulaciones vectorizadas con NumPy; la probabilidad es la fracción que cumple el plazo. Error máximo: 0,5/√N.', codigo: `
+azar = np.random.default_rng(semilla)
+fin_anterior = np.zeros(num_simulaciones)  §0,1,2
+for asignacion in sorted(plan.asignaciones, key=lambda a: a.inicio):
+    tarea = por_id[asignacion.id_tarea]
+    factor = factores.get(tarea.categoria, configuracion.factor_sesgo_inicial)
+    ruido = np.exp(configuracion.sigma_duracion * azar.standard_normal(num_simulaciones))  §0,1,2
+    duracion = tarea.duracion * factor * ruido
+    comienzo = np.maximum(asignacion.inicio, fin_anterior)  # arrastra el retraso
+    fin = comienzo + duracion
+    for inicio_evento, fin_evento in bloqueos:  # las clases interrumpen
+        interrumpe = (fin_evento > comienzo) & (inicio_evento < fin)
+        fin += np.where(interrumpe, fin_evento - np.maximum(comienzo, inicio_evento), 0.0)
+    if tarea.plazo is not None:
+        probabilidades[tarea.id] = float(np.mean(fin <= tarea.plazo + _TOLERANCIA))  §0,1,2
+    fin_anterior = fin
+` },
+  cp_vars: { titulo: 'Variables', archivo: 'planificador/solver_cpsat.py', func: 'ModeloCPSAT._agregar_tarea', nota: 'Por cada tarea: si entra, cuándo empieza y un interruptor por cada inicio posible.', codigo: `
+presente = self.cp.new_bool_var(f"presente_{i}")  §0
+if i in validacion.obligatorias or i in self.fijas:
+    self.cp.add(presente == 1)
+
+dominio = [self.fijas[i]] if i in self.fijas else validacion.dominios[i]  §1
+inicio = self.cp.new_int_var_from_domain(
+    cp_model.Domain.from_values(dominio), f"inicio_{i}"  §0,1
+)
+self.y[i] = {t: self.cp.new_bool_var(f"y_{i}_{t}") for t in dominio}  §1
+# Exactamente un inicio si la tarea está presente, ninguno si no.
+self.cp.add(sum(self.y[i].values()) == presente)  §1
+self.cp.add(inicio == sum(t * v for t, v in self.y[i].items())).only_enforce_if(presente)  §1
+costos = {t: costo_inicio(tarea, t, curva, configuracion) for t in dominio}
+self._objetivo += [costos[t] * v for t, v in self.y[i].items()]
+` },
+  cp_etapas: { titulo: 'Dos etapas', archivo: 'planificador/solver_cpsat.py', func: 'ejecutar_por_etapas y fijar_valor', nota: 'Primero se maximiza la prioridad incluida; con ese valor fijo, se minimiza el costo.', codigo: `
+def ejecutar_por_etapas(modelo, configuracion):
+    modelo.cp.maximize(modelo.valor)  §2
+    estado, inicios = ejecutar(modelo, configuracion)  §2
+    modelo.fijar_valor(sum(modelo.prioridades[i] for i in inicios), inicios)  §3
+    segundo, mejores = ejecutar(modelo, configuracion.model_copy(update={"limite_tiempo_s": restante}))  §3
+    optimo = estado == segundo == cp_model.OPTIMAL
+    return (cp_model.OPTIMAL if optimo else cp_model.FEASIBLE), mejores
+
+def fijar_valor(self, minimo, inicios):
+    self.cp.add(self.valor >= minimo)  §3
+    self.cp.clear_hints()
+    for i, literales in self.y.items():
+        self.cp.add_hint(self.presente[i], i in inicios)  # la 1.ª etapa, como sugerencia
+        ...
+    self.cp.minimize(sum(self._objetivo))  §3
+` },
+  cp_reglas: { titulo: 'Reglas duras', archivo: 'planificador/solver_cpsat.py', func: '_agregar_tarea, _agregar_dependencias y _limitar_rachas', nota: 'Lo que ningún plan puede romper. Penalizar no es prohibir: estas son restricciones, no costos.', codigo: `
+# Nada se solapa: tareas y eventos fijos
+self.cp.add_no_overlap(intervalos)  §4
+new_optional_fixed_size_interval_var(inicio, d, presente, f"intervalo_{i}")  §4
+
+# Plazo duro
+if tarea.plazo_duro and tarea.plazo is not None:
+    self.cp.add(inicio + d <= tarea.plazo).only_enforce_if(presente)  §4
+
+# Dependencias
+self.cp.add_implication(self.presente[j], self.presente[d])  §4
+self.cp.add(self.inicio[j] >= self.inicio[d] + self._por_id[d].duracion).only_enforce_if(self.presente[j])  §4
+
+# Tope de trabajo seguido: toda ventana de maximo + 1 franjas, a lo más maximo activas
+for a in range(len(libre) - maximo):
+    ventana = range(a, a + maximo + 1)
+    activas = sum(activa[f] for f in ventana)
+    self.cp.add(activas <= maximo)  §4
+` },
+  factor: { titulo: 'Factor aprendido', archivo: 'planificador/aprendizaje.py', func: 'factores_por_categoria y corregir_duraciones', nota: 'El factor es la mediana de real ÷ estimada, y solo cuenta con al menos 3 registros.', codigo: `
+def factores_por_categoria(historial, configuracion=None):
+    razones = {}
+    for registro in historial:
+        razones.setdefault(registro.categoria, []).append(registro.real / registro.estimada)  §0
+    return {
+        categoria: median(valores)  §0
+        for categoria, valores in razones.items()
+        if len(valores) >= configuracion.min_registros_factor  §0
+    }
+
+# en corregir_duraciones:
+"duracion": max(1, floor(t.duracion * factores[t.categoria] + 0.5))  §0
+` },
+  replan: { titulo: 'Replanificar', archivo: 'planificador/solver_cpsat.py', func: 'ModeloCPSAT.priorizar_estabilidad', nota: 'Cada nivel pesa más que todo lo que pueden sumar los siguientes: así el orden de prioridades es estricto.', codigo: `
+mover = self._cota_blanda + 1  §2
+omitir = mover * (len(self.presente) + 1)  §2
+exigir = omitir * (opcionales + 1)  §2
+for i, presente in self.presente.items():
+    if i in self.fijas:
+        continue  # lo ya empezado no se toca  §1,2
+    peso = exigir if i in obligatorias else omitir
+    self._objetivo.append(peso * self._por_id[i].prioridad * (1 - presente))  §2
+    anterior = previos[i]
+    self._objetivo.append(mover * (presente - literales.get(anterior, 0)))  §2
+    if anterior in literales:
+        self.cp.add_hint(presente, 1)  # sugerir el plan anterior  §1,2
+        self.cp.add_hint(self.inicio[i], anterior)  §1,2
+` },
+};
+
+const CODIGO = {
+  grafo: { modo: 'pasos', vistas: [['grafo', [0]], ['dfs', [1, 4]], ['kahn', [2]], ['critica', [3]]] },
+  dominios: { modo: 'pasos', vistas: [['poda', [0, 1, 2]]], rotulos: ['sin filtros', 'sin choques', 'con plazo'] },
+  flujo: { modo: 'pasos', vistas: [['cupos', [0]], ['edmonds', [1, 2, 3]], ['corte', [4]]], rotulos: ['grafo', 'vuelta 1', 'vuelta 2', 'vuelta 3', 'corte'] },
+  cpsat: { modo: 'pasos', vistas: [['cp_vars', [0, 1]], ['cp_etapas', [2, 3]], ['cp_reglas', [4]]], rotulos: ['variables', 'dominio', 'etapa 1', 'etapa 2', 'reglas'] },
+  riesgo: { modo: 'pasos', vistas: [['montecarlo', [0, 1, 2]]], rotulos: ['N = 100', 'N = 1 000', 'N = 10 000'] },
+  aprende: { modo: 'pasos', vistas: [['factor', [0]], ['replan', [1, 2]]], rotulos: ['factor', 'se atrasa', 'replanificar'] },
+  algoA: { modo: 'algos', vistas: ['dfs', 'kahn', 'critica', 'bellman', 'edmonds', 'intervalos', 'heap'] },
+  algoB: { modo: 'algos', vistas: ['edf', 'backtracking', 'bnb', 'lasvegas', 'mochila', 'firstfit', 'montecarlo'] },
+};
+
+/* Línea de «valor vivo» bajo el código: lo que esa línea daría en el paso actual */
+const cuentaDominio = p => [...Array(32).keys()].filter(s => s <= 30 && (p < 1 || ![[4, 8], [9, 12], [20, 24]].some(([a, b]) => s < b && s + 2 > a)) && (p < 2 || s + 2 <= 20)).length;
+const VIVO = {
+  grafo: p => ['sucesoras = {inv: [esc, gra], esc: [imp], gra: [imp], imp: [ent], ent: []}',
+    'detectar_ciclo(tareas)  →  None        # ningún nodo amarillo se repite',
+    'orden_topologico(tareas)  →  [inv, esc, gra, imp, ent]',
+    'longitud = 7 h   # inv 2 + esc 3 + imp 1 + ent 1 · gra tiene 2 h de holgura',
+    'detectar_ciclo(tareas)  →  [inv, esc, imp, ent, inv]'][p],
+  dominios: p => `len(inicios) = ${cuentaDominio(p)}   # ${['todas las franjas donde cabe 1 h', 'sin chocar con las clases', 'y que terminan antes de las 16:00'][p]}`,
+  flujo: p => ['total = 0   # demanda = 3', 'total = 1   # A quedó en 8:00', 'total = 2   # B quedó en 9:00', '_camino_bfs(...)  →  None   # C no tiene adónde ir',
+    'flujo = 2 < demanda = 3  →  no caben: faltan 1 franja'][p],
+  cpsat: p => ['presente, inicio, y[t]   # tres tipos de incógnitas por tarea', 'len(dominio) = 7   # y[13] y[14] y[15] y[25] … y[28]: exactamente uno vale 1',
+    'valor = 31 de 33   # Lectura (2) queda fuera por el tope', 'valor ≥ 31  →  costo mínimo = 2438', 'estado = OPTIMAL   # se probaron las dos etapas'][p],
+  riesgo: p => { const N = [100, 1000, 10000][p]; return `num_simulaciones = ${agrupar(String(N))}  →  P(cumple) = ${Math.round(probSim(N) * 100)} %   (error ≤ ±${coma((50 / Math.sqrt(N)).toFixed(1))} puntos)`; },
+  aprende: p => ['median([1.5, 1.25, 2.0])  →  1.5   # Estudio pasa a durar ×1.5', 'almuerzo: de 2 a 3 franjas  →  pisa «Ejercicios de Redes»',
+    'tareas_movidas(anterior, nuevo)  →  [ejercicios-redes, tramite, correos, ordenar]'][p],
+};
+
+function resaltar(t) {
+  const e = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return e.replace(/(#.*$)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|\b(def|class|return|if|elif|else|for|while|in|not|and|or|is|None|True|False|import|from|break|continue|lambda|with|as|try|except|raise|yield)\b|\b(\d+(?:\.\d+)?)\b/g,
+    (m, c, s, k, n) => c ? `<i class="k-c">${c}</i>` : s ? `<i class="k-s">${s}</i>` : k ? `<i class="k-k">${k}</i>` : `<i class="k-n">${n}</i>`);
+}
+const parsear = src => src.replace(/^\n|\n$/g, '').split('\n').map(l => {
+  const m = l.match(/\s*§([\d,]+)\s*$/);
+  return m ? { t: l.slice(0, m.index), p: m[1].split(',').map(Number) } : { t: l, p: null };
+});
+Object.values(SN).forEach(s => { s.lineas = parsear(s.codigo); });
+
+function vistaActiva(cfg, id) {
+  if (cfg.modo === 'algos') return cod.sel[id] || cfg.vistas[0];
+  if (cod.vistaManual && cod.vistaManual.i === estado.i && cod.vistaManual.paso === estado.paso) return cod.vistaManual.sn;
+  return (cfg.vistas.find(([, pasos]) => pasos.includes(estado.paso)) || cfg.vistas[0])[0];
+}
+
+function alternarCodigo(forzar) {
+  cod.abierto = forzar === undefined ? !cod.abierto : forzar;
+  renderCodigo();
+}
+
+function renderCodigo() {
+  const id = diapos[estado.i].dataset.id, cfg = CODIGO[id];
+  const panel = $('#codigo');
+  const abierto = !!cfg && cod.abierto;
+  document.body.classList.toggle('codigo-abierto', abierto);
+  panel.classList.toggle('abierto', abierto);
+  document.dispatchEvent(new CustomEvent('codigo'));
+  if (!abierto) return;
+
+  const pasos = cfg.modo === 'pasos', snId = vistaActiva(cfg, id), sn = SN[snId];
+  $('#c-archivo').textContent = sn.archivo;
+  $('#c-func').textContent = '· ' + sn.func + ' (extracto)';
+
+  // pestañas de vistas (cuando hay más de una)
+  const ids = pasos ? cfg.vistas.map(v => v[0]) : cfg.vistas;
+  const cont = $('#c-vistas');
+  if (cod.clave !== id + ':chips') {
+    cont.innerHTML = ids.length > 1 ? ids.map(k => `<button class="chip" data-sn="${k}">${SN[k].titulo}</button>`).join('') : '';
+    cod.clave = id + ':chips';
+  }
+  $$('.chip', cont).forEach(b => {
+    b.classList.toggle('activa', b.dataset.sn === snId);
+    b.onclick = () => {
+      if (pasos) { cod.vistaManual = { i: estado.i, paso: estado.paso, sn: b.dataset.sn }; }
+      else { cod.sel[id] = b.dataset.sn; estado.sel = b.dataset.sn; }
+      renderCodigo();
+    };
+    b.onmouseenter = () => { if (!pasos) estado.hover = b.dataset.sn; };
+    b.onmouseleave = () => { if (!pasos) estado.hover = null; };
+  });
+
+  // explicación: la del paso actual en la diapositiva, o la nota del algoritmo
+  const textoPaso = pasos ? $('[data-solo].on', diapos[estado.i]) : null;
+  $('#c-nota').innerHTML = textoPaso ? textoPaso.innerHTML : sn.nota;
+
+  // código: se reconstruye solo si cambió el extracto
+  const pre = $('#c-codigo');
+  if (pre.dataset.sn !== snId) {
+    pre.dataset.sn = snId;
+    pre.innerHTML = sn.lineas.map((l, k) => `<div class="ln" data-k="${k}">${resaltar(l.t) || ' '}</div>`).join('');
+    pre.scrollTop = 0;
+  }
+  let primera = null;
+  sn.lineas.forEach((l, k) => {
+    const el = pre.children[k];
+    let c = 'ln', ir_ = null;
+    if (pasos && l.p) {
+      if (l.p.includes(estado.paso)) { c += ' on'; primera = primera || el; }
+      else { c += ' dim'; ir_ = l.p[0]; }
+    } else c += ' ctx';
+    el.className = c;
+    if (ir_ !== null) { el.dataset.ir = ir_; el.title = 'Clic: ir al paso ' + ir_; } else { delete el.dataset.ir; el.removeAttribute('title'); }
+  });
+  if (primera) pre.scrollTo({ top: Math.max(0, primera.offsetTop - pre.clientHeight / 3), behavior: 'smooth' });
+
+  // valor vivo y navegación por pasos
+  $('#c-vivo').textContent = pasos && VIVO[id] ? VIVO[id](estado.paso) : '';
+  const barraPasos = $('#c-pasos');
+  if (pasos) {
+    const n = pasosDe(estado.i);
+    barraPasos.innerHTML = '<span class="rotulo">Paso de la simulación:</span>' +
+      Array.from({ length: n + 1 }, (_, k) => `<button class="chip${k === estado.paso ? ' activa' : ''}" data-paso="${k}">${cfg.rotulos?.[k] ?? k}</button>`).join('');
+    $$('.chip', barraPasos).forEach(b => { b.onclick = () => ir(estado.i, +b.dataset.paso); });
+  } else barraPasos.innerHTML = '';
+  $('#c-pista').textContent = pasos ? 'Las líneas iluminadas son las del paso actual; haz clic en una atenuada para saltar a su paso.' : 'Elige un algoritmo arriba; al pasar el cursor, se resalta en el modelo 3D.';
+}
+$('#c-cerrar').addEventListener('click', () => alternarCodigo(false));
+$('#c-codigo').addEventListener('click', e => {
+  const l = e.target.closest('[data-ir]');
+  if (l) ir(estado.i, +l.dataset.ir);
+});
+
+/* =====================================================================
+   Contenido vivo que no depende de 3D
+   ===================================================================== */
+const agrupar = s => s.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+function humano(s) {
+  if (s < 0.001) return 'menos de 1 ms';
+  if (s < 1) return Math.round(s * 1000) + ' ms';
+  if (s < 60) return coma(s.toFixed(1)) + ' s';
+  if (s < 3600) return Math.round(s / 60) + ' min';
+  if (s < 86400) return coma((s / 3600).toFixed(1)) + ' horas';
+  return coma((s / 86400).toFixed(1)) + ' días';
+}
+function actualizarCombinaciones() {
+  const n = +$('#rango-n').value;
+  estado.cantidad = n;
+  const v = 33n ** BigInt(n);
+  $('#n-val').textContent = n;
+  $('#exp').textContent = n;
+  $('#cifra').textContent = agrupar(v.toString());
+  $('#tiempo').textContent = humano(Number(v) / 1e9);
+}
+$('#rango-n').addEventListener('input', () => { actualizarCombinaciones(); if (estado.i >= 0) emitir(false); });
+actualizarCombinaciones();
+
+/* ---- Simulación de Monte Carlo (misma lógica que riesgo.py) ----
+   Plan del día de ejemplo hasta "Ejercicios de Redes"; clases fijas como bloqueos. */
+const SIM_PLAN = [[0, 3], [12, 1], [13, 2], [15, 2]];   // [franja de inicio planificada, duración]
+const SIM_BLOQUEOS = [[4, 8], [9, 12], [20, 24]];
+const SIM_PLAZO = 20;                                    // 16:00
+const SIM_N = 10000;
+const SIM_FINES = (() => {
+  const azar = mulberry32(2026);
+  const normal = () => { let u = 0; while (u === 0) u = azar(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * azar()); };
+  const fines = new Float64Array(SIM_N);
+  for (let s = 0; s < SIM_N; s++) {
+    let anterior = 0, fin = 0;
+    for (const [ini, dur] of SIM_PLAN) {
+      const d = dur * 1.25 * Math.exp(0.3 * normal());
+      const comienzo = Math.max(ini, anterior);
+      fin = comienzo + d;
+      for (const [a, b] of SIM_BLOQUEOS) if (b > comienzo && a < fin) fin += b - Math.max(comienzo, a);
+      anterior = fin;
+    }
+    fines[s] = fin;
+  }
+  return fines;
+})();
+const probSim = N => { let ok = 0; for (let s = 0; s < N; s++) if (SIM_FINES[s] <= SIM_PLAZO + 1e-9) ok++; return ok / N; };
+
+function actualizarTextosVivos(det) {
+  if (det.id === 'riesgo') {
+    const N = [100, 1000, 10000][det.paso] || 100;
+    $('#r-n').textContent = agrupar(String(N));
+    $('#r-p').textContent = Math.round(probSim(N) * 100) + ' %';
+    $('#r-e').textContent = '±' + coma((50 / Math.sqrt(N)).toFixed(1));
+  }
+  if (det.id === 'dominios') $('#cuenta-dom').textContent = cuentaDominio(det.paso);
+}
+
+/* =====================================================================
+   Parte 3D (three.js); si no carga, la presentación sigue funcionando
+   ===================================================================== */
+let THREE = null;
+try {
+  THREE = await import('three');
+} catch (e) {
+  console.warn('No se pudo cargar three.js:', e);
+  document.body.classList.add('sin3d');
+}
+
+const inicial = Math.max(0, (parseInt(location.hash.slice(1), 10) || 1) - 1);
+if (THREE) { try { iniciar3D(THREE); } catch (e) { console.warn('Fallo 3D:', e); document.body.classList.add('sin3d'); } }
+ir(inicial);
+window.__estado = estado; window.__ir = ir;
+
+function iniciar3D(THREE) {
+  const lienzo = $('#lienzo');
+  const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setClearColor(0x000000, 0);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0x070b16, 26, 70);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+  let W = innerWidth, H = innerHeight, shiftAct = 0;
+
+  scene.add(new THREE.HemisphereLight(0xa9bdff, 0x141a33, 1.5));
+  const sol = new THREE.DirectionalLight(0xffffff, 2.4); sol.position.set(6, 10, 8); scene.add(sol);
+  const luzAzul = new THREE.PointLight(0x6aa0ff, 140, 40, 2); luzAzul.position.set(-7, 4, 7); scene.add(luzAzul);
+
+  // estrellas de fondo
+  const estrellas = (() => {
+    const n = 500, pos = new Float32Array(n * 3), r = mulberry32(5);
+    for (let i = 0; i < n; i++) {
+      const rad = 28 + r() * 22, th = r() * Math.PI * 2, ph = Math.acos(2 * r() - 1);
+      pos[i * 3] = rad * Math.sin(ph) * Math.cos(th); pos[i * 3 + 1] = rad * Math.cos(ph); pos[i * 3 + 2] = rad * Math.sin(ph) * Math.sin(th);
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const p = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0x8fa8ff, size: 0.12, transparent: true, opacity: 0.6, sizeAttenuation: true }));
+    scene.add(p); return p;
+  })();
+
+  /* ---------------- etiquetas HTML ancladas a puntos 3D ---------------- */
+  const capaEtq = $('#etiquetas');
+  const etiquetas = [];
+  function crearEtiqueta(html, clase = '', tallo = 6) {
+    const el = document.createElement('div');
+    el.className = 'etq ' + clase;
+    el.style.setProperty('--h', tallo + 'px');
+    el.innerHTML = `<span class="etq-t">${html}</span><i class="etq-tallo"></i>`;
+    capaEtq.appendChild(el);
+    const o = { el, texto: el.firstChild, pos: new THREE.Vector3(), quiere: false, quiereBase: false, a: 0,
+      set(h) { if (this.html !== h) { this.html = h; this.texto.innerHTML = h; } } };
+    o.html = html; etiquetas.push(o);
+    return o;
+  }
+  const _v = new THREE.Vector3();
+  function pintarEtiquetas(dt) {
+    camera.updateMatrixWorld();
+    for (const o of etiquetas) {
+      o.a += ((o.quiere ? 1 : 0) - o.a) * amort(dt, 9);
+      if (o.a < 0.03) { o.el.style.visibility = 'hidden'; continue; }
+      _v.copy(o.pos).project(camera);
+      if (_v.z > 1) { o.el.style.visibility = 'hidden'; continue; }
+      o.el.style.visibility = 'visible';
+      o.el.style.opacity = o.a.toFixed(3);
+      o.el.style.transform = `translate(${((_v.x * 0.5 + 0.5) * W).toFixed(1)}px,${((-_v.y * 0.5 + 0.5) * H).toFixed(1)}px)`;
+    }
+  }
+
+  /* ---------------- datos reales del día de ejemplo ----------------
+     Plan óptimo de datos/ejemplos/dia_universitario.json (franjas de 30 min desde las 06:00).
+     La probabilidad es la del Monte Carlo de riesgo.py. */
+  const DATOS = [
+    { id: 'informe-bd', nombre: 'Informe BD', ener: 'alta', ini: 0, dur: 3, tier: 0, prob: 1 },
+    { id: 'subir-informe', nombre: 'Subir informe', ener: 'baja', ini: 12, dur: 1, tier: 0, prob: 1 },
+    { id: 'almuerzo', nombre: 'Almuerzo', ener: 'baja', ini: 13, dur: 2, tier: 1 },
+    { id: 'ejercicios-redes', nombre: 'Ejercicios de Redes', ener: 'media', ini: 15, dur: 2, tier: 2, prob: 0.85 },
+    { id: 'tramite', nombre: 'Trámite', ener: 'baja', ini: 17, dur: 1, tier: 0, prob: 1 },
+    { id: 'correos', nombre: 'Correos', ener: 'baja', ini: 18, dur: 1, tier: 1 },
+    { id: 'ordenar', nombre: 'Ordenar', ener: 'baja', ini: 24, dur: 1, tier: 0 },
+    { id: 'estudiar-ada', nombre: 'Estudiar ADA', ener: 'alta', ini: 26, dur: 4, tier: 0, prob: 1 },
+    { id: 'ejercicio', nombre: 'Ejercicio', ener: 'media', ini: 30, dur: 2, tier: 1 },
+    { id: 'lectura', nombre: 'Lectura', ener: 'media', ini: null, dur: 2, tier: 0 },
+  ];
+  const EVT = [
+    { id: 'ada', nombre: 'Clase de ADA', ini: 4, dur: 4 },
+    { id: 'bd', nombre: 'Clase de BD', ini: 9, dur: 3 },
+    { id: 'redes', nombre: 'Lab. de Redes', ini: 20, dur: 4 },
+  ];
+  const ENERGIA = [0.42, 0.48, 0.55, 0.61, 0.67, 0.72, 0.76, 0.79, 0.8, 0.8, 0.79, 0.76, 0.73, 0.68, 0.64, 0.59,
+    0.54, 0.5, 0.47, 0.45, 0.44, 0.44, 0.45, 0.47, 0.5, 0.53, 0.56, 0.59, 0.61, 0.62, 0.62, 0.61];
+  const DOMINIO_ADA = [13, 14, 15, 25, 26, 27, 28];
+  const FR = 0.5;                       // ancho de una franja en unidades 3D
+  const xDe = f => (f - 16) * FR;
+  const COLOR = { alta: 0xff7a59, media: 0x4f8cff, baja: 0x4fd1b0, evento: 0x7b88a6 };
+  const UP = new THREE.Vector3(0, 1, 0);
+
+  const crearTubo = (r, color, opacidad = 1) => new THREE.Mesh(
+    new THREE.CylinderGeometry(r, r, 1, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: opacidad }));
+  function ponerTubo(m, a, b) {
+    const d = new THREE.Vector3().subVectors(b, a), L = d.length();
+    m.position.copy(a).addScaledVector(d, 0.5);
+    m.scale.set(1, Math.max(L, 0.0001), 1);
+    m.quaternion.setFromUnitVectors(UP, d.normalize());
+  }
+
+  /* =================== ESCENA PRINCIPAL: el día (caos ⇄ plan) =================== */
+  function crearMain() {
+    const g = new THREE.Group(); scene.add(g);
+    const azar = mulberry32(11);
+    const geo = new THREE.BoxGeometry(1, 1, 1), geoBorde = new THREE.EdgesGeometry(geo);
+    const ROJO = new THREE.Color(0xff5d6c), NARANJA = new THREE.Color(0xffb454);
+    const bloques = [];
+    const todos = [...DATOS.map(d => ({ ...d, evento: false })), ...EVT.map(d => ({ ...d, evento: true, ener: 'evento' }))];
+    const ordenIni = [...todos].sort((a, b) => (a.ini ?? 16) - (b.ini ?? 16));
+
+    todos.forEach(d => {
+      const c0 = new THREE.Color(COLOR[d.ener]);
+      const mat = new THREE.MeshStandardMaterial({ color: c0.clone(), emissive: c0.clone(), emissiveIntensity: d.evento ? 0.12 : 0.42,
+        roughness: 0.45, metalness: 0.1, transparent: true, opacity: d.evento ? 0.5 : 0.95 });
+      const malla = new THREE.Mesh(geo, mat);
+      const bordeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 });
+      const borde = new THREE.LineSegments(geoBorde, bordeMat);
+      const grupo = new THREE.Group(); grupo.add(malla, borde); g.add(grupo);
+      const ghost = new THREE.LineSegments(geoBorde, new THREE.LineBasicMaterial({ color: 0xffb454, transparent: true, opacity: 0 }));
+      g.add(ghost);
+      const radio = 3.6 + azar() * 3.4, th = azar() * Math.PI * 2, ph = Math.acos(2 * azar() - 1);
+      const b = {
+        d, grupo, malla, borde, mat, bordeMat, ghost, c0, evento: d.evento,
+        h: d.evento ? 1.0 : 0.5, pr: d.evento ? 1.5 : 0.9,
+        ini: d.ini ?? 14, dur: d.dur, iniObj: d.ini ?? 14, durObj: d.dur,
+        vis: 1, visObj: 1, fp: 0, fuera: false, res: 0, resObj: 0, dim: 0, dimObj: 0, mov: 0, movObj: 0, con: 0, conObj: 0, gh: 0, ghObj: 0,
+        caos: new THREE.Vector3(radio * Math.sin(ph) * Math.cos(th), radio * Math.cos(ph) * 0.7, radio * Math.sin(ph) * Math.sin(th)),
+        rot: new THREE.Vector3(azar() * 6.28, azar() * 6.28, azar() * 6.28),
+        amp: 0.25 + azar() * 0.5, f: 0.3 + azar() * 0.5, fase: azar() * 6.28,
+        retraso: (ordenIni.indexOf(d) / (ordenIni.length - 1)) * 0.5,
+        posFuera: new THREE.Vector3(xDe(d.id === 'ordenar' ? 24 : 8), 3.7, 0.9),
+        etq: crearEtiqueta(d.nombre, d.evento ? 'etq-evento' : '', 6 + (d.evento ? 1 : d.tier) * 20),
+      };
+      bloques.push(b);
+    });
+    const porId = Object.fromEntries(bloques.map(b => [b.d.id, b]));
+
+    // suelo, marcas de hora y cinta de energía
+    const suelo = new THREE.Mesh(new THREE.BoxGeometry(16.6, 0.08, 2.8),
+      new THREE.MeshStandardMaterial({ color: 0x141c33, roughness: 0.8, transparent: true, opacity: 0 }));
+    suelo.position.set(0, -0.04, 0); g.add(suelo);
+    const marcasPos = [];
+    for (let f = 0; f <= 32; f += 2) marcasPos.push(xDe(f), 0.01, -1.4, xDe(f), 0.01, 1.4);
+    const marcasGeo = new THREE.BufferGeometry(); marcasGeo.setAttribute('position', new THREE.Float32BufferAttribute(marcasPos, 3));
+    const marcas = new THREE.LineSegments(marcasGeo, new THREE.LineBasicMaterial({ color: 0x3a4d86, transparent: true, opacity: 0 }));
+    g.add(marcas);
+
+    const cinta = new THREE.Group(); g.add(cinta);
+    {
+      const pos = [], col = [], idx = [];
+      for (let i = 0; i < 32; i++) {
+        const x = xDe(i + 0.5), e = ENERGIA[i];
+        const c = new THREE.Color().setHSL(0.58 - e * 0.12, 0.8, 0.35 + e * 0.25);
+        pos.push(x, 1.25, -1.9, x, 1.25 + e * 2.7, -1.9);
+        col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+        if (i < 31) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+      }
+      const geoC = new THREE.BufferGeometry();
+      geoC.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geoC.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      geoC.setIndex(idx);
+      const cintaMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, side: THREE.DoubleSide });
+      cinta.add(new THREE.Mesh(geoC, cintaMat));
+      const cresta = []; for (let i = 0; i < 32; i++) cresta.push(new THREE.Vector3(xDe(i + 0.5), 1.25 + ENERGIA[i] * 2.7, -1.9));
+      const crestaMat = new THREE.LineBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0 });
+      cinta.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(cresta), crestaMat));
+      cinta.userData = { cintaMat, crestaMat };
+    }
+    const etqCinta = crearEtiqueta('Tu energía E(t) a lo largo del día', 'etq-ok', 4);
+    etqCinta.pos.set(xDe(10), 1.25 + 0.8 * 2.7 + 0.05, -1.9);
+
+    const horas = [0, 6, 12, 18, 24, 30].map(f => {
+      const e = crearEtiqueta(['06:00', '09:00', '12:00', '15:00', '18:00', '21:00'][f / 6], 'etq-hora', 0);
+      e.pos.set(xDe(f), -0.08, 1.75); return e;
+    });
+
+    // dependencia informe → subir
+    const depGeo = new THREE.BufferGeometry(); depGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+    const dep = new THREE.Line(depGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3 }));
+    g.add(dep);
+
+    // marcadores del dominio de Estudiar ADA (y[t])
+    const marcadores = DOMINIO_ADA.map(s => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12), new THREE.MeshBasicMaterial({ color: s === 26 ? 0xffffff : 0x4fd1b0 }));
+      m.position.set(xDe(s), 0.15, 1.15); m.scale.setScalar(0.0001); g.add(m); return { m, s };
+    });
+    const etqDom = crearEtiqueta('y[t]: posibles inicios de Estudiar ADA', 'etq-ok', 18);
+    etqDom.pos.set(xDe(20.5), 0.15, 1.15);
+
+    // tope de 3 h
+    const bracket = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(6 * FR, 1.5, 1.4)),
+      new THREE.LineBasicMaterial({ color: 0x5fd38d, transparent: true, opacity: 0 }));
+    bracket.position.y = 0.75; g.add(bracket);
+    const etqTope = crearEtiqueta('Máximo 6 franjas (3 h) seguidas', 'etq-ok', 16);
+
+    // "ahora" para la replanificación
+    const ahora = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 3.2), new THREE.MeshBasicMaterial({ color: 0xffb454, transparent: true, opacity: 0, side: THREE.DoubleSide }));
+    ahora.position.set(xDe(14), 1.6, 0); g.add(ahora);
+    const etqAhora = crearEtiqueta('Ahora: 13:00', 'etq-aviso', 4); etqAhora.pos.set(xDe(14), 3.25, 0);
+
+    let ordenObj = 0, ordenAct = 0, v = {}, cintaObj = 0, cintaAct = 0;
+    const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
+
+    return {
+      g, etqs: [...bloques.map(b => b.etq), etqCinta, ...horas, etqDom, etqTope, etqAhora],
+      fijar(vista) {
+        v = vista;
+        ordenObj = vista.orden ?? 0;
+        cintaObj = vista.cinta ? 1 : 0;
+        const cantidad = vista.cantidad ?? 10;
+        const fuera = new Set(vista.fuera ?? ['lectura']);
+        const ocultar = new Set(vista.ocultar ?? []);
+        const res = vista.resaltar ? new Set(vista.resaltar) : null;
+        const mov = new Set(vista.movidos ?? []), con = new Set(vista.conflicto ?? []);
+        const pos = vista.posiciones ?? {};
+        let k = 0;
+        for (const b of bloques) {
+          const id = b.d.id;
+          if (!b.evento) { k++; b.visObj = (k <= cantidad && !ocultar.has(id)) ? 1 : 0; } else b.visObj = 1;
+          b.fuera = fuera.has(id);
+          const p = pos[id];
+          b.iniObj = p ? p[0] : (b.d.ini ?? 14); b.durObj = p ? p[1] : b.d.dur;
+          b.resObj = res && res.has(id) ? 1 : 0; b.dimObj = res && !res.has(id) ? 1 : 0;
+          b.movObj = mov.has(id) ? 1 : 0; b.conObj = con.has(id) ? 1 : 0;
+          b.ghObj = vista.crecer && ['informe-bd', 'ejercicios-redes', 'estudiar-ada'].includes(id) ? 1 : 0;
+          let t = b.d.nombre;
+          if (b.fuera) t += ' · fuera';
+          else if (vista.prob && b.d.prob != null && !b.evento) {
+            const pc = Math.round(b.d.prob * 100);
+            t += `<span class="prob ${pc >= 95 ? 'ok' : 'mid'}">${pc} %</span>`;
+          }
+          b.etq.set(t);
+          b.etq.quiereBase = !!vista.etiquetas && b.visObj > 0 && !ocultar.has(id);
+        }
+        horas.forEach(e => { e.quiereBase = !!vista.horas; });
+        etqCinta.quiereBase = !!vista.cinta && !!vista.etiquetaCinta;
+        etqDom.quiereBase = !!vista.dominio;
+        etqTope.quiereBase = !!vista.tope;
+        etqAhora.quiereBase = !!vista.ahora;
+      },
+      actualizar(dt, t) {
+        const k = amort(dt, 5);
+        ordenAct += (ordenObj - ordenAct) * amort(dt, 2.2);
+        cintaAct += (cintaObj - cintaAct) * amort(dt, 3);
+        for (const b of bloques) {
+          b.ini += (b.iniObj - b.ini) * k; b.dur += (b.durObj - b.dur) * k;
+          b.vis += (b.visObj - b.vis) * k; b.fp += ((b.fuera ? 1 : 0) - b.fp) * k;
+          b.res += (b.resObj - b.res) * k; b.dim += (b.dimObj - b.dim) * k;
+          b.mov += (b.movObj - b.mov) * k; b.gh += (b.ghObj - b.gh) * k;
+          const objCon = b.conObj ? 0.5 + 0.5 * Math.sin(t * 9) : 0;
+          b.con += (objCon - b.con) * amort(dt, 12);
+          const p = suave(clamp(ordenAct * 1.6 - b.retraso, 0, 1));
+          // posición: del caos al plan (o a la zona "fuera")
+          tmp.set(xDe(b.ini + b.dur / 2), b.h / 2, 0).lerp(b.posFuera, suave(b.fp));
+          const ruido = 1 - p;
+          tmp2.set(b.caos.x + Math.sin(t * b.f + b.fase) * b.amp * 2 * (0.4 + ruido),
+                   b.caos.y + Math.cos(t * b.f * 1.3 + b.fase) * b.amp * 2 * (0.4 + ruido),
+                   b.caos.z + Math.sin(t * b.f * 0.8 + b.fase * 2) * b.amp * 2 * (0.4 + ruido));
+          b.grupo.position.lerpVectors(tmp2, tmp, p);
+          b.grupo.rotation.set(b.rot.x * (1 - p) + t * 0.15 * ruido, b.rot.y * (1 - p) + t * 0.2 * ruido, b.rot.z * (1 - p));
+          const w = Math.max(0.05, b.dur * FR - 0.07), alto = b.h * (1 + 0.25 * b.res);
+          b.malla.scale.set(w, alto, b.pr); b.borde.scale.set(w, alto, b.pr);
+          b.grupo.scale.setScalar(Math.max(b.vis, 0.0001));
+          // color y brillo
+          b.mat.color.copy(b.c0).lerp(NARANJA, b.mov).lerp(ROJO, Math.max(b.con, suave(b.fp) * 0.85));
+          b.mat.emissive.copy(b.mat.color);
+          b.mat.emissiveIntensity = (b.evento ? 0.12 : 0.42) + b.res * 0.5 + b.con * 0.5 + b.mov * 0.25;
+          b.mat.opacity = (b.evento ? 0.5 : 0.95) * (1 - b.dim * 0.7) * (1 - suave(b.fp) * 0.45);
+          b.bordeMat.opacity = 0.35 * (1 - b.dim * 0.6);
+          // fantasma de la duración corregida
+          b.ghost.visible = b.gh > 0.02;
+          if (b.ghost.visible) {
+            const dg = b.d.dur * 1.5;
+            b.ghost.position.set(xDe(b.ini + dg / 2), b.h / 2, 0);
+            b.ghost.scale.set(dg * FR - 0.07, b.h * 1.1, b.pr * 1.1);
+            b.ghost.material.opacity = b.gh * 0.95;
+          }
+          b.etq.pos.copy(b.grupo.position).y += b.h * 0.5 * (1 + 0.25 * b.res) + 0.04;
+        }
+        // elementos del plan
+        const o = suave(clamp(ordenAct * 1.3, 0, 1));
+        suelo.material.opacity = 0.9 * o; marcas.material.opacity = 0.7 * o;
+        cinta.userData.cintaMat.opacity = 0.42 * cintaAct; cinta.userData.crestaMat.opacity = 0.9 * cintaAct;
+        // dependencia informe → subir
+        const pa = porId['informe-bd'].grupo.position, pb = porId['subir-informe'].grupo.position;
+        const arr = depGeo.attributes.position.array;
+        arr[0] = pa.x; arr[1] = pa.y; arr[2] = pa.z; arr[3] = pb.x; arr[4] = pb.y; arr[5] = pb.z;
+        depGeo.attributes.position.needsUpdate = true;
+        dep.material.opacity = 0.3 * (1 - o * 0.55) * Math.min(porId['informe-bd'].vis, porId['subir-informe'].vis);
+        // marcadores del dominio
+        for (const { m, s } of marcadores) {
+          const obj = v.dominio ? (s === 26 ? 1.5 : 1) : 0.0001;
+          m.scale.setScalar(m.scale.x + (obj - m.scale.x) * k * 1.4);
+          if (v.dominio) m.position.y = 0.15 + Math.sin(t * 3 + s) * 0.03;
+        }
+        // tope de 3 h: ventana que recorre el día
+        const objBr = v.tope ? 0.95 : 0;
+        bracket.material.opacity += (objBr - bracket.material.opacity) * k;
+        const centro = 3 + (Math.sin(t * 0.45) * 0.5 + 0.5) * 26;
+        bracket.position.x += (xDe(centro) - bracket.position.x) * 0.2;
+        etqTope.pos.set(bracket.position.x, 1.55, 0);
+        // ahora
+        ahora.material.opacity += ((v.ahora ? 0.85 : 0) - ahora.material.opacity) * k;
+      },
+    };
+  }
+
+  /* =================== ESCENA: grafo de dependencias =================== */
+  function crearGrafo() {
+    const g = new THREE.Group(); scene.add(g);
+    const BASE = new THREE.Color(0x3a4a7a), ARISTA = new THREE.Color(0x55638c);
+    const AMARILLO = new THREE.Color(0xffd166), VERDE = new THREE.Color(0x5fd38d), CORAL = new THREE.Color(0xff7a59), ROJO = new THREE.Color(0xff5d6c);
+    const defs = [
+      { id: 'inv', t: 'Investigar', h: 2, p: [-5.5, 0, 0] },
+      { id: 'esc', t: 'Escribir', h: 3, p: [-2, 1.8, 0.3] },
+      { id: 'gra', t: 'Gráficos', h: 1, p: [-2, -1.8, -0.3] },
+      { id: 'imp', t: 'Imprimir', h: 1, p: [1.8, 0, 0] },
+      { id: 'ent', t: 'Entregar', h: 1, p: [5.2, 0, 0] },
+    ];
+    const idx = Object.fromEntries(defs.map((d, i) => [d.id, i]));
+    const nodos = defs.map(d => {
+      const mat = new THREE.MeshStandardMaterial({ color: BASE.clone(), emissive: BASE.clone(), emissiveIntensity: 0.55, roughness: 0.35, metalness: 0.2 });
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.55, 32, 20), mat);
+      m.position.set(...d.p); g.add(m);
+      const anillo = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.025, 8, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 }));
+      anillo.position.copy(m.position); anillo.rotation.x = Math.PI / 2.4; g.add(anillo);
+      const etq = crearEtiqueta('', 'etq-nodo', 4); etq.pos.set(d.p[0], d.p[1] + 0.95, d.p[2]);
+      return { d, m, mat, col: BASE.clone(), etq, anillo, base: `${d.t}<small>${d.h} h</small>` };
+    });
+    const aristasDef = [['inv', 'esc'], ['inv', 'gra'], ['esc', 'imp'], ['gra', 'imp'], ['imp', 'ent']];
+    const aristas = aristasDef.map(([a, b]) => {
+      const A = nodos[idx[a]].m.position, B = nodos[idx[b]].m.position;
+      const dir = new THREE.Vector3().subVectors(B, A).normalize();
+      const tubo = crearTubo(0.035, ARISTA.clone()); ponerTubo(tubo, A.clone().addScaledVector(dir, 0.55), B.clone().addScaledVector(dir, -0.75)); g.add(tubo);
+      const cono = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.4, 14), new THREE.MeshBasicMaterial({ color: ARISTA.clone() }));
+      cono.position.copy(B).addScaledVector(dir, -0.9); cono.quaternion.setFromUnitVectors(UP, dir); g.add(cono);
+      return { a, b, tubo, cono, col: ARISTA.clone() };
+    });
+    // arista que cierra un ciclo: Entregar → Investigar, en arco
+    const curva = new THREE.QuadraticBezierCurve3(nodos[4].m.position.clone().add(new THREE.Vector3(0, 0.5, 0)), new THREE.Vector3(0, 4.6, 0), nodos[0].m.position.clone().add(new THREE.Vector3(0, 0.5, 0)));
+    const cicloMat = new THREE.MeshBasicMaterial({ color: ROJO.clone(), transparent: true, opacity: 0 });
+    const ciclo = new THREE.Mesh(new THREE.TubeGeometry(curva, 48, 0.05, 8, false), cicloMat); g.add(ciclo);
+    const etqCiclo = crearEtiqueta('Dependencia circular: Investigar → Escribir → Imprimir → Entregar → Investigar', 'etq-mal', 0);
+    etqCiclo.pos.set(0, 4.65, 0);
+
+    let temporizadores = [], clave = '';
+    const limpiar = () => { temporizadores.forEach(clearTimeout); temporizadores = []; };
+    const secuencia = (fns, ms, inicio = 500) => fns.forEach((fn, i) => temporizadores.push(setTimeout(fn, inicio + i * ms)));
+    const nodo = id => nodos[idx[id]];
+    const arista = (a, b) => aristas.find(e => e.a === a && e.b === b);
+    function reiniciar() {
+      nodos.forEach(n => { n.col.copy(BASE); n.etq.set(n.base); });
+      aristas.forEach(e => e.col.copy(ARISTA));
+      cicloMat.opacity = 0; etqCiclo.quiereBase = false;
+    }
+
+    return {
+      g, etqs: [...nodos.map(n => n.etq), etqCiclo],
+      fijar(v) {
+        nodos.forEach(n => { n.etq.quiereBase = true; });
+        if (!v.cambio && clave === v.paso + '') return;      // mismo paso: no reiniciar
+        clave = v.paso + '';
+        limpiar(); reiniciar();
+        const paso = v.paso;
+        if (paso === 1) {
+          const ev = [['inv', 'c'], ['esc', 'c'], ['imp', 'c'], ['ent', 'c'], ['ent', 'f'], ['imp', 'f'], ['esc', 'f'], ['gra', 'c'], ['gra', 'f'], ['inv', 'f']];
+          secuencia(ev.map(([id, e]) => () => nodo(id).col.copy(e === 'c' ? AMARILLO : VERDE)), 650);
+        } else if (paso === 2) {
+          ['inv', 'esc', 'gra', 'imp', 'ent'].forEach((id, i) => temporizadores.push(setTimeout(() => {
+            const n = nodo(id); n.col.copy(VERDE); n.etq.set(`${n.d.t}<small>${n.d.h} h</small> <span class="prob ok">#${i + 1}</span>`);
+          }, 500 + i * 750)));
+        } else if (paso === 3) {
+          ['inv', 'esc', 'imp', 'ent'].forEach(id => nodo(id).col.copy(CORAL));
+          [['inv', 'esc'], ['esc', 'imp'], ['imp', 'ent']].forEach(([a, b]) => arista(a, b).col.copy(CORAL));
+          nodo('gra').etq.set('Gráficos<small>1 h · holgura 2 h</small>');
+          nodo('inv').etq.set('Investigar<small>2 h · ruta crítica: 7 h</small>');
+        } else if (paso === 4) {
+          ['inv', 'esc', 'imp', 'ent'].forEach((id, i) => temporizadores.push(setTimeout(() => nodo(id).col.copy(ROJO), 400 + i * 450)));
+          temporizadores.push(setTimeout(() => { cicloMat.opacity = 1; etqCiclo.quiereBase = true; }, 2400));
+        }
+      },
+      actualizar(dt, t) {
+        const k = amort(dt, 7);
+        nodos.forEach((n, i) => {
+          n.mat.color.lerp(n.col, k); n.mat.emissive.lerp(n.col, k);
+          const brilla = n.col.equals(BASE) ? 0.55 : 0.9;
+          n.mat.emissiveIntensity += (brilla - n.mat.emissiveIntensity) * k;
+          n.m.scale.setScalar(1 + (n.col.equals(BASE) ? 0 : 0.15 + 0.05 * Math.sin(t * 4 + i)));
+          n.anillo.rotation.z = t * 0.5 + i;
+        });
+        aristas.forEach(e => { e.tubo.material.color.lerp(e.col, k); e.cono.material.color.lerp(e.col, k); });
+        g.rotation.y = Math.sin(t * 0.25) * 0.12;
+      },
+    };
+  }
+
+  /* =================== ESCENA: poda de dominios =================== */
+  function crearDominios() {
+    const g = new THREE.Group(); scene.add(g);
+    const VALIDO = new THREE.Color(0x4fd1b0), INVALIDO = new THREE.Color(0x1d2748);
+    const cubos = [];
+    for (let i = 0; i < 32; i++) {
+      const mat = new THREE.MeshStandardMaterial({ color: VALIDO.clone(), emissive: VALIDO.clone(), emissiveIntensity: 0.5, roughness: 0.4, transparent: true, opacity: 0.95 });
+      const m = new THREE.Mesh(new THREE.BoxGeometry(FR * 0.86, 1, 0.8), mat);
+      m.position.set(xDe(i + 0.5), 0.1, 0); m.scale.y = 0.4; g.add(m);
+      cubos.push({ m, mat, i, y: 0.4 });
+    }
+    // clases como pared de fondo
+    const clases = EVT.map(e => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(e.dur * FR - 0.05, 1.7, 0.7),
+        new THREE.MeshStandardMaterial({ color: 0x7b88a6, emissive: 0x7b88a6, emissiveIntensity: 0.15, transparent: true, opacity: 0.55 }));
+      m.position.set(xDe(e.ini + e.dur / 2), 0.85, -1.3); g.add(m);
+      const etq = crearEtiqueta(e.nombre, 'etq-evento', 6); etq.pos.set(m.position.x, 1.75, -1.3); etq.quiereBase = true;
+      return etq;
+    });
+    // tarea que va probando inicios
+    const tareaMat = new THREE.MeshStandardMaterial({ color: COLOR.media, emissive: COLOR.media, emissiveIntensity: 0.55, roughness: 0.4, transparent: true, opacity: 0.95 });
+    const tarea = new THREE.Mesh(new THREE.BoxGeometry(2 * FR - 0.07, 0.5, 0.9), tareaMat);
+    tarea.position.set(xDe(1), 1.5, 0); g.add(tarea);
+    const etqTarea = crearEtiqueta('Ejercicios de Redes · 1 h', '', 8); etqTarea.quiereBase = true;
+    // plazo
+    const plazo = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.4, 2.8), new THREE.MeshBasicMaterial({ color: 0xff5d6c, transparent: true, opacity: 0 }));
+    plazo.position.set(xDe(20), 1.2, 0); g.add(plazo);
+    const etqPlazo = crearEtiqueta('Plazo: 16:00', 'etq-mal', 6); etqPlazo.pos.set(xDe(20), 2.45, 0);
+    const horas = [0, 6, 12, 18, 24, 30].map(f => {
+      const e = crearEtiqueta(['06:00', '09:00', '12:00', '15:00', '18:00', '21:00'][f / 6], 'etq-hora', 0);
+      e.pos.set(xDe(f), -0.3, 0.9); e.quiereBase = true; return e;
+    });
+
+    let paso = 0, lista = [];
+    const valido = (s, p) => s <= 30 && (p < 1 || !EVT.some(e => s < e.ini + e.dur && s + 2 > e.ini)) && (p < 2 || s + 2 <= 20);
+    return {
+      g, etqs: [...clases, etqTarea, etqPlazo, ...horas],
+      fijar(v) {
+        paso = v.paso;
+        lista = [...Array(32).keys()].filter(s => valido(s, paso));
+        const n = $('#cuenta-dom'); if (n) n.textContent = lista.length;
+        etqPlazo.quiereBase = paso >= 2;
+      },
+      actualizar(dt, t) {
+        const k = amort(dt, 6);
+        cubos.forEach(c => {
+          const ok = valido(c.i, paso);
+          c.mat.color.lerp(ok ? VALIDO : INVALIDO, k); c.mat.emissive.lerp(ok ? VALIDO : INVALIDO, k);
+          c.mat.emissiveIntensity += ((ok ? 0.55 : 0.05) - c.mat.emissiveIntensity) * k;
+          c.y += ((ok ? 0.55 : 0.14) - c.y) * k;
+          c.m.scale.y = c.y; c.m.position.y = c.y / 2;
+        });
+        if (lista.length) {
+          const s = lista[Math.floor(t / 0.8) % lista.length];
+          tarea.position.x += (xDe(s + 1) - tarea.position.x) * amort(dt, 14);
+          tarea.position.y = 1.5 + Math.sin(t * 4) * 0.04;
+        }
+        etqTarea.pos.copy(tarea.position).y += 0.3;
+        plazo.material.opacity += ((paso >= 2 ? 0.55 : 0) - plazo.material.opacity) * k;
+      },
+    };
+  }
+
+  /* =================== ESCENA: flujo máximo =================== */
+  function crearFlujo() {
+    const g = new THREE.Group(); scene.add(g);
+    const BASE = new THREE.Color(0x3a4a7a), ARISTA = new THREE.Color(0x4a5a88);
+    const VERDE = 0x5fd38d, NARANJA = 0xffb454, ROJO = 0xff5d6c;
+    const defs = {
+      F: { t: 'Fuente', p: [-6.8, 0, 0], c: 0x8a96b8 },
+      C: { t: 'C', s: 'solo 8:00', p: [-3.2, 2.3, 0], c: 0x4f8cff },
+      A: { t: 'A', s: '8:00 o 9:00', p: [-3.2, 0, 0], c: 0x4f8cff },
+      B: { t: 'B', s: 'solo 9:00', p: [-3.2, -2.3, 0], c: 0x4f8cff },
+      h8: { t: '8:00', p: [1.2, 1.15, 0], c: 0x4fd1b0 },
+      h9: { t: '9:00', p: [1.2, -1.15, 0], c: 0x4fd1b0 },
+      S: { t: 'Sumidero', p: [5.2, 0, 0], c: 0x8a96b8 },
+    };
+    const nodos = {};
+    for (const [id, d] of Object.entries(defs)) {
+      const mat = new THREE.MeshStandardMaterial({ color: d.c, emissive: d.c, emissiveIntensity: 0.4, roughness: 0.35, metalness: 0.2, transparent: true, opacity: 1 });
+      const m = new THREE.Mesh(new THREE.SphereGeometry(id === 'F' || id === 'S' ? 0.6 : 0.5, 32, 20), mat);
+      m.position.set(...d.p); g.add(m);
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.04, 8, 48), new THREE.MeshBasicMaterial({ color: ROJO, transparent: true, opacity: 0 }));
+      halo.position.copy(m.position); g.add(halo);
+      const etq = crearEtiqueta(d.t + (d.s ? `<small>${d.s}</small>` : ''), 'etq-nodo', 4); etq.pos.set(d.p[0], d.p[1] + 0.9, d.p[2]); etq.quiereBase = true;
+      nodos[id] = { m, mat, halo, etq, base: d.c };
+    }
+    const P = id => nodos[id].m.position;
+    const pares = [['F', 'C'], ['F', 'A'], ['F', 'B'], ['C', 'h8'], ['A', 'h8'], ['A', 'h9'], ['B', 'h9'], ['h8', 'S'], ['h9', 'S']];
+    pares.forEach(([a, b]) => {
+      const tubo = crearTubo(0.025, ARISTA.clone(), 0.9);
+      const A = P(a).clone(), B = P(b).clone(), dir = new THREE.Vector3().subVectors(B, A).normalize();
+      ponerTubo(tubo, A.addScaledVector(dir, 0.55), B.addScaledVector(dir, -0.55)); g.add(tubo);
+    });
+    const capa = new THREE.Group(); g.add(capa);          // caminos resaltados
+    const corredores = [];                                 // partículas que recorren un camino
+    function dibujarCamino(ids, color, radio, dz) {
+      const pts = ids.map(id => P(id).clone().add(new THREE.Vector3(0, 0, dz)));
+      for (let i = 0; i < pts.length - 1; i++) {
+        const t = crearTubo(radio, color, 0.95); ponerTubo(t, pts[i], pts[i + 1]); capa.add(t);
+      }
+      for (let j = 0; j < 4; j++) {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(radio * 2.4, 12, 10), new THREE.MeshBasicMaterial({ color }));
+        capa.add(m); corredores.push({ m, pts, u: j / 4 });
+      }
+    }
+    const muestrear = (pts, u) => {
+      const n = pts.length - 1, x = clamp(u, 0, 0.9999) * n, i = Math.floor(x);
+      return new THREE.Vector3().lerpVectors(pts[i], pts[i + 1], x - i);
+    };
+    const equis = crearEtiqueta('✕ B no tiene adónde ir', 'etq-mal', 14); equis.pos.set(-3.2, -2.3, 0);
+    const etqCorte = crearEtiqueta('Corte mínimo: 3 tareas piden 3 franjas y solo hay 2', 'etq-mal', 14); etqCorte.pos.set(-1, -3.7, 0);
+    const etqF = crearEtiqueta('capacidad = duración', 'etq-hora', 0); etqF.pos.set(-5, -0.45, 0); etqF.quiereBase = true;
+
+    let clave = '';
+    return {
+      g, etqs: [...Object.values(nodos).map(n => n.etq), equis, etqCorte, etqF],
+      fijar(v) {
+        if (!v.cambio && clave === v.paso + '') return;
+        clave = v.paso + '';
+        while (capa.children.length) { const c = capa.children.pop(); c.geometry?.dispose(); }
+        corredores.length = 0;
+        const paso = v.paso;
+        if (paso >= 1) dibujarCamino(['F', 'A', 'h8', 'S'], VERDE, 0.075, 0.1);
+        if (paso >= 2) dibujarCamino(['F', 'B', 'h9', 'S'], VERDE, 0.075, 0.1);
+        if (paso === 3) dibujarCamino(['F', 'C', 'h8', 'A', 'h9', 'B'], NARANJA, 0.06, 0.28);
+        equis.quiereBase = paso >= 3;
+        etqCorte.quiereBase = paso === 4;
+        nodos.A.etq.set(paso >= 1 ? 'A<small>en 8:00</small>' : 'A<small>8:00 o 9:00</small>');
+        nodos.B.etq.set(paso >= 2 ? 'B<small>en 9:00</small>' : 'B<small>solo 9:00</small>');
+        this.paso = paso;
+      },
+      actualizar(dt, t) {
+        const paso = this.paso ?? 0, k = amort(dt, 7);
+        corredores.forEach(c => { c.u = (c.u + dt * 0.28) % 1; c.m.position.copy(muestrear(c.pts, c.u)); });
+        const cortar = paso === 4;
+        for (const [id, n] of Object.entries(nodos)) {
+          const enCorte = cortar && ['A', 'B', 'C', 'h8', 'h9'].includes(id);
+          n.halo.material.opacity += ((enCorte ? 0.9 : 0) - n.halo.material.opacity) * k;
+          n.halo.rotation.x = t * 0.7; n.halo.rotation.y = t * 0.4;
+          n.mat.opacity += ((cortar && !enCorte ? 0.3 : 1) - n.mat.opacity) * k;
+        }
+        g.rotation.y = Math.sin(t * 0.25) * 0.1;
+      },
+    };
+  }
+
+  /* =================== ESCENA: histograma de Monte Carlo =================== */
+  function crearRiesgo() {
+    const g = new THREE.Group(); scene.add(g);
+    const F0 = 14, F1 = 32, NB = 36, bw = (F1 - F0) / NB, esc = 16 / (F1 - F0);
+    const xF = f => (f - 23) * esc;
+    const barras = [];
+    for (let i = 0; i < NB; i++) {
+      const centro = F0 + (i + 0.5) * bw, ok = centro <= SIM_PLAZO;
+      const c = ok ? 0x5fd38d : 0xff6b6b;
+      const mat = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.4, roughness: 0.4, transparent: true, opacity: 0.92 });
+      const m = new THREE.Mesh(new THREE.BoxGeometry(bw * esc * 0.86, 1, 0.9), mat);
+      m.position.set(xF(centro), 0, 0); m.scale.y = 0.001; g.add(m);
+      barras.push({ m, h: 0.001, obj: 0.001 });
+    }
+    const base = new THREE.Mesh(new THREE.BoxGeometry(17, 0.06, 1.6), new THREE.MeshStandardMaterial({ color: 0x141c33 }));
+    base.position.set(0, -0.03, 0); g.add(base);
+    const plazo = new THREE.Mesh(new THREE.BoxGeometry(0.06, 6.2, 1.6), new THREE.MeshBasicMaterial({ color: 0xffb454, transparent: true, opacity: 0.6 }));
+    plazo.position.set(xF(SIM_PLAZO), 3.1, 0); g.add(plazo);
+    const etqPlazo = crearEtiqueta('Plazo: 16:00', 'etq-aviso', 10); etqPlazo.pos.set(xF(SIM_PLAZO), 6.2, 0);
+    const etqOk = crearEtiqueta('✓ cumple', 'etq-ok', 14); etqOk.pos.set(xF(17.5), 2.6, 0);
+    const etqMal = crearEtiqueta('✕ llega tarde', 'etq-mal', 14); etqMal.pos.set(xF(26), 1.6, 0);
+    const horas = [[16, '14:00'], [24, '18:00'], [28, '20:00'], [32, '22:00']].map(([f, h]) => {
+      const e = crearEtiqueta(h, 'etq-hora', 0); e.pos.set(xF(f), -0.2, 0.9); return e;
+    });
+    const etqEje = crearEtiqueta('Hora a la que termina Ejercicios de Redes (cada barra = 15 min)', 'etq-hora', 0); etqEje.pos.set(0, -0.75, 0.9);
+    [etqPlazo, etqOk, etqMal, etqEje, ...horas].forEach(e => { e.quiereBase = true; });
+    return {
+      g, etqs: [etqPlazo, etqOk, etqMal, etqEje, ...horas],
+      fijar(v) {
+        const N = [100, 1000, 10000][v.paso] || 100;
+        const conteo = new Array(NB).fill(0);
+        for (let s = 0; s < N; s++) { const b = Math.floor((SIM_FINES[s] - F0) / bw); if (b >= 0 && b < NB) conteo[b]++; else if (b >= NB) conteo[NB - 1]++; }
+        barras.forEach((b, i) => { b.obj = Math.max(0.001, (conteo[i] / N) * 26); });
+      },
+      actualizar(dt) {
+        const k = amort(dt, 4);
+        barras.forEach(b => { b.h += (b.obj - b.h) * k; b.m.scale.y = b.h; b.m.position.y = b.h / 2; });
+      },
+    };
+  }
+
+  /* =================== ESCENA: anillo de algoritmos =================== */
+  function crearAnillo() {
+    const g = new THREE.Group(); scene.add(g);
+    const cat = { grafo: 0x4f8cff, flujo: 0x4fd1b0, estructura: 0xb28dff, busqueda: 0xff7a59, prob: 0xffd166 };
+    const defs = [
+      ['dfs', 'DFS', 'grafo', 'A'], ['kahn', 'Orden topológico', 'grafo', 'A'], ['critica', 'Ruta crítica', 'grafo', 'A'],
+      ['bellman', 'Bellman-Ford', 'grafo', 'A'], ['edmonds', 'Edmonds-Karp', 'flujo', 'A'],
+      ['intervalos', 'Árbol de intervalos', 'estructura', 'A'], ['heap', 'Heap', 'estructura', 'A'],
+      ['edf', 'EDF', 'busqueda', 'B'], ['backtracking', 'Backtracking', 'busqueda', 'B'], ['bnb', 'Ramificación y poda', 'busqueda', 'B'],
+      ['lasvegas', 'Las Vegas', 'prob', 'B'], ['mochila', 'Mochila', 'busqueda', 'B'], ['firstfit', 'First Fit', 'busqueda', 'B'],
+      ['montecarlo', 'Monte Carlo', 'prob', 'B'],
+    ];
+    const nucleo = new THREE.Group(); g.add(nucleo);
+    nucleo.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.9, 1), new THREE.MeshBasicMaterial({ color: 0x9fd0ff, wireframe: true, transparent: true, opacity: 0.8 })));
+    nucleo.add(new THREE.Mesh(new THREE.SphereGeometry(0.5, 24, 16), new THREE.MeshStandardMaterial({ color: 0x4f8cff, emissive: 0x4f8cff, emissiveIntensity: 1 })));
+    const etqNucleo = crearEtiqueta('CP-SAT', 'etq-nodo', 0); etqNucleo.pos.set(0, -1.2, 0); etqNucleo.quiereBase = true;
+    const nodos = defs.map(([id, nombre, c, grupo], i) => {
+      const dentro = defs.filter(d => d[3] === grupo), j = dentro.findIndex(d => d[0] === id);
+      const ang = (j / dentro.length) * Math.PI * 2 + (grupo === 'B' ? 0.4 : 0), y = grupo === 'A' ? 1.7 : -1.7;
+      const pos = new THREE.Vector3(Math.cos(ang) * 4.3, y, Math.sin(ang) * 4.3);
+      const mat = new THREE.MeshStandardMaterial({ color: cat[c], emissive: cat[c], emissiveIntensity: 0.55, roughness: 0.35, metalness: 0.2, transparent: true, opacity: 1 });
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 16), mat); m.position.copy(pos); g.add(m);
+      const lin = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), pos]), new THREE.LineBasicMaterial({ color: cat[c], transparent: true, opacity: 0.25 }));
+      g.add(lin);
+      const etq = crearEtiqueta(nombre, 'etq-algo', 4); etq.quiereBase = true;
+      return { id, grupo, m, mat, lin, etq, esc: 1, pos };
+    });
+    let grupoAct = 'A';
+    const mundo = new THREE.Vector3();
+    return {
+      g, etqs: [etqNucleo, ...nodos.map(n => n.etq)],
+      fijar(v) { grupoAct = v.grupo; },
+      actualizar(dt, t) {
+        const k = amort(dt, 7);
+        g.rotation.y = t * 0.18; g.rotation.x = 0.28;
+        nucleo.rotation.y = -t * 0.6; nucleo.rotation.x = t * 0.3;
+        g.updateMatrixWorld();
+        nodos.forEach(n => {
+          const activo = n.grupo === grupoAct, hover = (estado.hover || estado.sel) === n.id;
+          const obj = hover ? 1.7 : activo ? 1.15 : 0.62;
+          n.esc += (obj - n.esc) * k; n.m.scale.setScalar(n.esc);
+          n.mat.opacity += ((activo || hover ? 1 : 0.3) - n.mat.opacity) * k;
+          n.mat.emissiveIntensity += ((hover ? 1.4 : activo ? 0.6 : 0.2) - n.mat.emissiveIntensity) * k;
+          n.lin.material.opacity += ((hover ? 0.9 : activo ? 0.3 : 0.06) - n.lin.material.opacity) * k;
+          n.etq.el.classList.toggle('activa', activo || hover);
+          n.etq.el.style.filter = (activo || hover) ? 'none' : 'opacity(.45)';
+          mundo.copy(n.pos); g.localToWorld(mundo); n.etq.pos.copy(mundo).y += 0.55 * n.esc;
+        });
+        mundo.set(0, -1.2, 0); g.localToWorld(mundo); etqNucleo.pos.copy(mundo);
+      },
+    };
+  }
+
+  /* =================== ESCENA: barras de resultados =================== */
+  function crearBarras() {
+    const g = new THREE.Group(); scene.add(g);
+    const MAXB = 5, ALTO = 4.6;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(14, 0.06, 2.4), new THREE.MeshStandardMaterial({ color: 0x141c33 }));
+    base.position.set(0, -0.03, 0); g.add(base);
+    const titulo = crearEtiqueta('', 'etq-nodo', 0); titulo.pos.set(0, 6.2, 0);
+    const barras = [];
+    for (let i = 0; i < MAXB; i++) {
+      const mat = new THREE.MeshStandardMaterial({ color: 0x4f8cff, emissive: 0x4f8cff, emissiveIntensity: 0.45, roughness: 0.4, transparent: true, opacity: 0.95 });
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat); m.scale.set(1, 0.001, 1.3); g.add(m);
+      barras.push({ m, mat, h: 0, obj: 0, ancho: 1.2, x: 0, usa: false, col: new THREE.Color(0x4f8cff),
+        valor: crearEtiqueta('', '', 4), nombre: crearEtiqueta('', 'etq-hora', 0) });
+    }
+    const COL = { ok: 0x5fd38d, mal: 0xff5d6c, tenue: 0x7b88a6, azul: 0x4f8cff, aviso: 0xffb454 };
+    return {
+      g, etqs: [titulo, ...barras.flatMap(b => [b.valor, b.nombre])],
+      fijar(v) {
+        const d = v.barras || { titulo: '', max: 1, items: [] };
+        titulo.set(d.titulo); titulo.quiereBase = !!d.titulo;
+        const n = d.items.length, paso = Math.min(2.8, 12 / Math.max(n, 1));
+        barras.forEach((b, i) => {
+          const it = d.items[i];
+          b.usa = !!it;
+          if (!it) { b.obj = 0; b.valor.quiereBase = false; b.nombre.quiereBase = false; return; }
+          b.x = (i - (n - 1) / 2) * paso; b.ancho = paso * 0.5;
+          b.obj = (it.v / d.max) * ALTO;
+          b.col.set(COL[it.c || 'azul']);
+          b.valor.set(it.t); b.nombre.set(it.n);
+          b.valor.quiereBase = true; b.nombre.quiereBase = true;
+        });
+      },
+      actualizar(dt) {
+        const k = amort(dt, 4);
+        barras.forEach(b => {
+          b.h += (b.obj - b.h) * k;
+          b.mat.color.lerp(b.col, k); b.mat.emissive.lerp(b.col, k);
+          b.m.scale.set(b.ancho, Math.max(Math.abs(b.h), 0.001), 1.3);
+          b.m.position.set(b.x, b.h / 2, 0);
+          b.valor.pos.set(b.x, b.h >= 0 ? b.h + 0.1 : 0.1, 0);
+          b.nombre.pos.set(b.x, Math.min(0, b.h) - 0.35, 0.9);
+        });
+      },
+    };
+  }
+
+  /* =================== vistas por diapositiva =================== */
+  const CAM_BARRAS = { pos: [0, 3.2, 15.5], mira: [0, 2.2, 0] };
+  const BARRAS = {
+    edf: { titulo: 'Días en que EDF incluye menos prioridad que CP-SAT', max: 100, items: [
+      { n: '5 tareas', v: 33.3, t: '10 de 30', c: 'azul' }, { n: '10 tareas', v: 55.2, t: '16 de 29', c: 'azul' },
+      { n: '15 tareas', v: 60, t: '18 de 30', c: 'aviso' }, { n: '20 tareas', v: 96.7, t: '29 de 30', c: 'mal' }] },
+    flujo: { titulo: 'Días sin plan que pasan la validación (117)', max: 80, items: [
+      { n: 'Los detecta el flujo máximo', v: 69, t: '69 · 59 %', c: 'ok' }, { n: 'Solo los detecta CP-SAT', v: 48, t: '48', c: 'tenue' }] },
+    efecto: { titulo: 'Efecto sobre la probabilidad media de cumplir plazos (puntos)', max: 10, items: [
+      { n: 'Margen', v: 9.2, t: '+9,2', c: 'ok' }, { n: 'Corrección', v: -6.0, t: '−6,0', c: 'mal' }, { n: 'Energía', v: -0.7, t: '−0,7 (n. s.)', c: 'tenue' }] },
+    correccion: { titulo: 'Corregir las duraciones: más creíble, pero cumple menos plazos', max: 100, items: [
+      { n: 'Plazos cumplidos<br>sin corrección', v: 62.5, t: '62,5 %', c: 'azul' }, { n: 'Plazos cumplidos<br>con corrección', v: 56.5, t: '56,5 %', c: 'mal' },
+      { n: 'De lo programado,<br>se cumple (sin)', v: 74, t: '74 %', c: 'azul' }, { n: 'De lo programado,<br>se cumple (con)', v: 85, t: '85 %', c: 'ok' }] },
+    energia: { titulo: 'Ajuste de energía, medido con la curva que el solver optimiza', max: 100, items: [
+      { n: 'Sin término de energía', v: 82, t: '82 %', c: 'tenue' }, { n: 'Con término de energía', v: 86, t: '86 %', c: 'azul' }] },
+  };
+  const vistaBarras = d => ({ e: 'barras', cam: CAM_BARRAS, shift: 0.2, barras: d });
+  const PLAN = { pos: [-3.5, 6.2, 21.5], mira: [0, 1.1, 0] };
+  const CAOS = { pos: [0, 1.6, 15.5], mira: [0, 0, 0] };
+  const BASE_PLAN = { e: 'main', cam: PLAN, shift: 0.2, orden: 1, etiquetas: true, horas: true };
+  const V = {
+    portada: () => ({ e: 'main', cam: { pos: [0, 1.4, 17], mira: [0, 0, 0] }, shift: 0, orden: 0, cantidad: 10 }),
+    problema: () => ({ e: 'main', cam: { pos: [2, 2, 14.5], mira: [0, 0, 0] }, shift: 0.2, orden: 0, cantidad: 10 }),
+    dificil: () => ({ e: 'main', cam: { pos: [1, 2.5, 14.5], mira: [0, 0, 0] }, shift: 0.2, orden: 0, cantidad: estado.cantidad }),
+    sesgos: () => ({ e: 'main', cam: { pos: [-1, 3.5, 18.5], mira: [0, 1.4, 0] }, shift: 0.2, orden: 0, cantidad: 10, cinta: true, etiquetaCinta: true }),
+    solucion: p => (p === 0
+      ? { e: 'main', cam: CAOS, shift: 0.2, orden: 0, cantidad: 10 }
+      : { ...BASE_PLAN, cinta: true }),
+    resultado: () => ({ ...BASE_PLAN, cinta: true, prob: true }),
+    pipeline: p => ({ e: 'main', cam: p >= 3 ? PLAN : { pos: [-1, 4, 18.5], mira: [0, 0.6, 0] }, shift: 0.2, orden: p / 5,
+      etiquetas: p === 5, horas: p >= 3, cinta: p >= 4, prob: p === 5, cantidad: 10 }),
+    grafo: () => ({ e: 'grafo', cam: { pos: [0, 1, 16.5], mira: [0, 1, 0] }, shift: 0.2 }),
+    dominios: () => ({ e: 'dominios', cam: { pos: [-1, 7.5, 18], mira: [0, 0.5, 0] }, shift: 0.2 }),
+    flujo: () => ({ e: 'flujo', cam: { pos: [0, 0, 17], mira: [0, -0.3, 0] }, shift: 0.2 }),
+    cpsat: p => ({ ...BASE_PLAN, cinta: true, etiquetaCinta: p === 3, dominio: p === 1, tope: p === 4,
+      ocultar: p < 2 ? ['lectura'] : [], resaltar: p === 1 ? ['estudiar-ada'] : p === 3 ? ['informe-bd', 'estudiar-ada'] : null }),
+    riesgo: () => ({ e: 'riesgo', cam: { pos: [0, 3.6, 19], mira: [0, 2.2, 0] }, shift: 0.2 }),
+    aprende: p => ({ ...BASE_PLAN, crecer: p === 0, ahora: p >= 1,
+      posiciones: p === 1 ? { almuerzo: [13, 3] }
+        : p === 2 ? { almuerzo: [13, 3], 'ejercicios-redes': [16, 2], tramite: [18, 1], correos: [24, 1] } : {},
+      conflicto: p === 1 ? ['ejercicios-redes'] : [], movidos: p === 2 ? ['ejercicios-redes', 'tramite', 'correos'] : [],
+      fuera: p === 2 ? ['lectura', 'ordenar'] : ['lectura'] }),
+    algoA: () => ({ e: 'anillo', cam: { pos: [0, 3, 16], mira: [0, 0, 0] }, shift: 0.22, grupo: 'A' }),
+    algoB: () => ({ e: 'anillo', cam: { pos: [0, 3, 16], mira: [0, 0, 0] }, shift: 0.22, grupo: 'B' }),
+    objetivos: p => ({ e: 'main', cam: { pos: [1, 2.5, 14.5], mira: [0, 0, 0] }, shift: 0.2, orden: p / 6, cantidad: 10 }),
+    diseno: p => ({ e: 'main', cam: p >= 1 ? PLAN : { pos: [1, 2.5, 14.5], mira: [0, 0, 0] }, shift: 0.2, orden: p >= 1 ? 1 : 0,
+      horas: p >= 1, cinta: p >= 2, tope: p === 3, etiquetas: p >= 4, cantidad: 10, resaltar: p === 2 ? ['informe-bd', 'estudiar-ada'] : null }),
+    validacion: p => (p === 0 ? { ...BASE_PLAN, cinta: true } : vistaBarras(p === 1 ? BARRAS.edf : BARRAS.flujo)),
+    critico: p => vistaBarras([BARRAS.efecto, BARRAS.correccion, BARRAS.energia][p]),
+    aplicacion: p => ({ ...BASE_PLAN, cinta: true, prob: true, orbita: p === 1 }),
+    conclusiones: () => ({ ...BASE_PLAN, shift: 0, cam: { pos: [-4, 5.5, 22], mira: [0, 1, 0] }, cinta: true, prob: true, orbita: true }),
+  };
+
+  const escenas = { main: crearMain(), grafo: crearGrafo(), dominios: crearDominios(), flujo: crearFlujo(), riesgo: crearRiesgo(), anillo: crearAnillo(), barras: crearBarras() };
+  Object.values(escenas).forEach(e => { e.aparicion = 0; e.g.visible = false; e.g.scale.setScalar(0.001); });
+  let activa = escenas.main, vistaAct = { cam: CAOS, shift: 0 };
+  const posObj = new THREE.Vector3(...CAOS.pos), miraObj = new THREE.Vector3(), miraAct = new THREE.Vector3();
+  let shiftObj = 0, shiftBase = 0;
+  // con el panel de código abierto, la escena se corre un poco más a la derecha
+  const conCodigo = () => shiftBase > 0 && document.body.classList.contains('codigo-abierto');
+  const calcShift = () => shiftBase + (conCodigo() ? 0.06 : 0);
+  let zoomAct = 1;
+
+  function aplicarVista(det) {
+    const def = V[det.id]; if (!def) return;
+    const v = def(det.paso);
+    v.cambio = det.cambio; v.paso = det.paso;
+    vistaAct = v; activa = escenas[v.e];
+    activa.fijar(v);
+    posObj.set(...v.cam.pos); miraObj.set(...v.cam.mira); shiftBase = v.shift ?? 0; shiftObj = calcShift();
+  }
+  document.addEventListener('vista', e => aplicarVista(e.detail));
+  document.addEventListener('codigo', () => { shiftObj = calcShift(); });
+
+  const ptr = { x: 0, y: 0, ax: 0, ay: 0 };
+  addEventListener('pointermove', e => { ptr.x = e.clientX / innerWidth - 0.5; ptr.y = e.clientY / innerHeight - 0.5; });
+
+  function ajustarTam() {
+    W = innerWidth; H = innerHeight;
+    renderer.setSize(W, H, false);
+    camera.aspect = W / H;
+  }
+  addEventListener('resize', ajustarTam); ajustarTam();
+
+  let previo = 0;
+  renderer.setAnimationLoop(ms => {
+    if (window.__tapado) return;
+    const t = ms / 1000, dt = Math.min(0.05, Math.max(0.001, t - previo)); previo = t;
+    ptr.ax += (ptr.x - ptr.ax) * amort(dt, 3); ptr.ay += (ptr.y - ptr.ay) * amort(dt, 3);
+    // cámara
+    const orb = vistaAct.orbita ? Math.sin(t * 0.18) * 0.45 : 0;
+    const objX = posObj.x * Math.cos(orb) + posObj.z * Math.sin(orb), objZ = -posObj.x * Math.sin(orb) + posObj.z * Math.cos(orb);
+    const kc = amort(dt, 2.6);
+    camera.position.x += (objX + ptr.ax * 1.6 - camera.position.x) * kc;
+    camera.position.y += (posObj.y - ptr.ay * 1.0 - camera.position.y) * kc;
+    camera.position.z += (objZ - camera.position.z) * kc;
+    miraAct.lerp(miraObj, kc); camera.lookAt(miraAct);
+    shiftAct += (shiftObj - shiftAct) * amort(dt, 3);
+    zoomAct += ((conCodigo() ? 0.86 : 1) - zoomAct) * amort(dt, 3);
+    camera.zoom = zoomAct;
+    camera.setViewOffset(W, H, -W * shiftAct, 0, W, H);
+    // escenas
+    for (const e of Object.values(escenas)) {
+      const meta = e === activa ? 1 : 0;
+      e.aparicion += (meta - e.aparicion) * amort(dt, 5);
+      e.g.visible = e.aparicion > 0.02;
+      e.g.scale.setScalar(Math.max(e.aparicion, 0.001));
+      for (const l of e.etqs) l.quiere = l.quiereBase && e === activa && e.aparicion > 0.55;
+      if (e.g.visible) e.actualizar(dt, t);
+    }
+    estrellas.rotation.y = t * 0.01;
+    pintarEtiquetas(dt);
+    renderer.render(scene, camera);
+  });
+
+  window.__3d = { scene, camera, escenas };
+  if (estado.ultima) aplicarVista(estado.ultima);
+}
+</script>
+<noscript><p style="position:fixed;top:40%;left:0;right:0;text-align:center">Esta presentación necesita JavaScript.</p></noscript>
+</body>
+</html>
