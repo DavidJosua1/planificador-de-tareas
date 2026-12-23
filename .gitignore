@@ -13,3 +13,10 @@ datos/*.db-journal
 datos/*.db-wal
 datos/*.db-shm
 datos/*.bak
+
+# Documentos en Markdown
+*.md
+
+# De docs solo se sube la presentacion en HTML
+docs/*
+!docs/presentacion.html
